@@ -1,0 +1,37 @@
+# Libraries, installed again with "npm install"
+node_modules/
+
+# Built files, made again with "npm run build" and "npm run installer"
+/dist/
+/installer/app/
+/installer/output/
+
+# Data of the running program: Minecraft servers, uploaded mods, temporary terrain, browser window
+/engine/servers/
+/engine/uploads/
+/engine/cache/
+/engine/window/
+/engine/bridge/out/
+# Personal: contains paths of this computer
+/engine/installed-mods.json
+/engine/eula-accepted
+
+# Settings and secrets of this computer
+.claude/
+.vscode/
+.idea/
+.env
+.env.*
+!.env.example
+*.local
+
+# Logs and leftovers
+*.log
+*.tsbuildinfo
+*.part
+hs_err_pid*
+
+# Windows and macOS
+Thumbs.db
+desktop.ini
+.DS_Store

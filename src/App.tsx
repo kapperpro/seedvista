@@ -1,0 +1,191 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Sidebar, type Settings } from './components/Sidebar.tsx';
+import { TerrainView, type ViewMode } from './components/TerrainView.tsx';
+import { loadScenery, type Scenery } from './assets/world.ts';
+import { mergeRegistries, type PackFile } from './worldgen/datapack.ts';
+import { useEngine, type EngineRequest } from './useEngine.ts';
+import { listDimensions, resolveDimension } from './worldgen/dimension.ts';
+import { parseSeed } from './worldgen/seed.ts';
+import type { DimensionConfig, Registries, World } from './worldgen/types.ts';
+import { loadVanilla } from './worldgen/vanilla.ts';
+import { DEFAULT_VERSION, type VersionChoice, type VersionId } from './worldgen/versions.ts';
+
+const DEFAULT_DIMENSION = 'minecraft:overworld';
+
+export function App() {
+  const [settings, setSettings] = useState<Settings>({
+    seedText: '12345',
+    dimension: DEFAULT_DIMENSION,
+    x: 0,
+    z: 0,
+    jumps: 0,
+    radius: null,
+    detail: null,
+    isSolid: true,
+    showStats: localStorage.getItem('showStats') !== 'no',
+    layer: null,
+    textureSize: 8,
+    style: 'blocks',
+  });
+  const [mode, setMode] = useState<ViewMode>('3d');
+  const [packFiles, setPackFiles] = useState<PackFile[]>([]);
+  const [versionChoice, setVersionChoice] = useState<VersionChoice>('auto');
+  // By default, packs get the data of the version they were made for.
+  const autoVersion = packFiles.map(pack => pack.madeFor).filter(made => made !== null).pop() ?? DEFAULT_VERSION;
+  const hasMods = packFiles.some(pack => pack.isMod);
+  /** Null to decide by the mods. */
+  const [runsMods, setRunsMods] = useState<boolean | null>(null);
+  const isRunningMods = hasMods && (runsMods ?? packFiles.some(pack => pack.needsCode));
+  const [worldType, setWorldType] = useState<string | null>(null);
+  const seed = useMemo(() => parseSeed(settings.seedText), [settings.seedText]);
+  const request = useMemo<EngineRequest | null>(
+    () => (isRunningMods
+      ? { packs: packFiles, seed: seed.toString(), version: versionChoice === 'auto' ? null : versionChoice, worldType }
+      : null),
+    [isRunningMods, packFiles, seed, versionChoice, worldType],
+  );
+  const engine = useEngine(request);
+  const version = engine.version ?? (versionChoice === 'auto' ? autoVersion : versionChoice);
+  const packs = useMemo(() => packFiles.map(pack => pack.forVersion(version)), [packFiles, version]);
+  const [loaded, setLoaded] = useState<{ version: VersionId; registries: Registries } | null>(null);
+  const vanilla = loaded?.version === version ? loaded.registries : null;
+  const [loadStatus, setLoadStatus] = useState<string | null>('Loading vanilla worldgen data…');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [terrainError, setTerrainError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadError(null);
+    loadVanilla(version, (done, total) => {
+      if (!cancelled) setLoadStatus(`Loading vanilla worldgen data… ${done} / ${total}`);
+    }).then(
+      registries => {
+        if (cancelled) return;
+        setLoaded({ version, registries });
+        setLoadStatus(null);
+      },
+      (error: Error) => {
+        if (cancelled) return;
+        setLoadError(error.message);
+        setLoadStatus(null);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [version, attempt]);
+
+  const registries = useMemo(() => vanilla && mergeRegistries(vanilla, packs), [vanilla, packs]);
+  const dimensions = useMemo(
+    () => engine.dimensions?.map(({ id }) => id) ?? (registries ? listDimensions(registries) : []),
+    [registries, engine.dimensions],
+  );
+  // The selected dimension disappears when the datapack that added it is removed.
+  const dimension = !registries || (isRunningMods && !engine.dimensions) || dimensions.includes(settings.dimension) ? settings.dimension : DEFAULT_DIMENSION;
+
+  const { config, configError } = useMemo<{ config: DimensionConfig | null; configError: string | null }>(() => {
+    if (!registries) return { config: null, configError: null };
+    if (isRunningMods) return { config: engine.dimensions?.find(({ id }) => id === dimension) ?? null, configError: null };
+    try {
+      return { config: resolveDimension(registries, dimension, vanilla!), configError: null };
+    } catch (error) {
+      return { config: null, configError: (error as Error).message };
+    }
+  }, [registries, dimension, vanilla, isRunningMods, engine.dimensions]);
+
+  const [scenery, setScenery] = useState<Scenery | null>(null);
+  const [sceneryError, setSceneryError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!config || !registries) return undefined;
+    let cancelled = false;
+    setSceneryError(null);
+    loadScenery(config, registries, packs, version).then(
+      result => {
+        if (!cancelled) setScenery(result);
+      },
+      (error: Error) => {
+        if (!cancelled) setSceneryError(error.message);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [config, registries, packs, version]);
+
+  const { style, textureSize, layer } = settings;
+  // Textures of the previous dimension must not be used while those of the next one load.
+  const isCurrent = scenery !== null && scenery.config === config;
+  const world = useMemo<World | null>(
+    () => (isCurrent ? { config: scenery.config, biomes: scenery.biomes, blocks: scenery.blocks, style } : null),
+    [isCurrent, scenery, style],
+  );
+  const [autoRadius, setAutoRadius] = useState(0);
+
+  const { x, z, radius, detail, isSolid, jumps } = settings;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- "Go" jumps back even when X and Z are unchanged
+  const jump = useMemo(() => ({ x, z }), [x, z, jumps]);
+  const options = useMemo(() => ({ radius: radius && radius * 16, detail, isSolid, layer }), [radius, detail, isSolid, layer]);
+
+  const changeSettings = useCallback(
+    (patch: Partial<Settings>) => setSettings(current => ({
+      ...current,
+      ...patch,
+      // Other dimensions have other heights.
+      ...(patch.dimension !== undefined && { layer: null }),
+    })),
+    [],
+  );
+
+  const { showStats } = settings;
+  useEffect(() => localStorage.setItem('showStats', showStats ? 'yes' : 'no'), [showStats]);
+  useEffect(() => {
+    const toggle = (event: KeyboardEvent) => {
+      if (event.code !== 'F3') return;
+      event.preventDefault();
+      setSettings(current => ({ ...current, showStats: !current.showStats }));
+    };
+    window.addEventListener('keydown', toggle);
+    return () => window.removeEventListener('keydown', toggle);
+  }, []);
+
+  return (
+    <div className="flex h-dvh flex-col md:flex-row">
+      <Sidebar
+        mode={mode}
+        settings={{ ...settings, dimension }}
+        onChange={changeSettings}
+        dimensions={dimensions}
+        config={config}
+        sceneryWarnings={isCurrent ? scenery.warnings : []}
+        autoRadius={autoRadius}
+        packs={packs}
+        onPacksChange={setPackFiles}
+        hasMods={hasMods}
+        isRunningMods={isRunningMods}
+        onRunMods={setRunsMods}
+        engine={engine}
+        onWorldType={setWorldType}
+        versionChoice={versionChoice}
+        autoVersion={autoVersion}
+        onVersionChange={setVersionChoice}
+        status={loadStatus ?? engine.progress}
+        error={loadError ?? engine.error ?? configError ?? sceneryError ?? terrainError}
+        onRetry={loadError ? () => setAttempt(n => n + 1) : null}
+      />
+      <TerrainView
+        mode={mode}
+        onModeChange={setMode}
+        world={world}
+        textures={isCurrent ? scenery.layers : null}
+        textureSize={textureSize}
+        onRadius={setAutoRadius}
+        seed={seed}
+        jump={jump}
+        options={options}
+        showStats={settings.showStats}
+        onError={setTerrainError}
+      />
+    </div>
+  );
+}
