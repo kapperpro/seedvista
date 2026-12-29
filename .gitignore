@@ -1,9 +1,10 @@
 # Libraries, installed again with "npm install"
 node_modules/
 
-# Built files, made again with "npm run build" and "npm run installer"
+# Built files, made again with "npm run build", "npm run build:site" and "npm run installer"
 /dist/
 /dist-web/
+/dist-site/
 /installer/app/
 /installer/output/
 

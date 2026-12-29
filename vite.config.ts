@@ -16,8 +16,9 @@ export default defineConfig(({ mode }) => {
     worker: { format: 'es' },
     build: {
       chunkSizeWarningLimit: 1200,
+      outDir: isWebsite ? 'dist-web' : 'dist',
       // The licenses of the libraries have to come along with them.
-      ...(isWebsite && { outDir: 'dist-web', license: { fileName: 'licenses.md' } }),
+      license: { fileName: 'licenses.txt' },
     },
   };
 });

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { IS_WEBSITE } from '../target.ts';
+import { About } from './About.tsx';
+import icon from '../icon.png';
 import type { EngineState } from '../useEngine.ts';
 import type { Datapack, PackFile } from '../worldgen/datapack.ts';
 import { themeFor } from '../worldgen/palette.ts';
@@ -68,6 +70,8 @@ interface Props {
 /** Edge of the Minecraft world. */
 const WORLD_LIMIT = 29_999_984;
 
+const logo = <><img src={icon} alt="" width={24} height={24} />SeedVista</>;
+
 const fieldClass =
   'w-full min-w-0 rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-sm text-slate-100 placeholder:text-slate-500';
 const buttonClass =
@@ -107,7 +111,9 @@ export function Sidebar(props: Props) {
   return (
     <aside className="flex max-h-[45dvh] w-full shrink-0 flex-col overflow-y-auto border-slate-800 bg-slate-900 text-slate-200 max-md:order-last max-md:border-t md:max-h-none md:w-80 md:border-r">
       <header className="border-b border-slate-800 px-4 py-3">
-        <h1 className="text-base font-semibold text-white">Terrain Seed Viewer</h1>
+        <h1 className="text-base font-semibold text-white">
+          {IS_WEBSITE ? <a className="flex items-center gap-2" href="../" title="About SeedVista">{logo}</a> : <span className="flex items-center gap-2">{logo}</span>}
+        </h1>
       </header>
 
       {(status || error || differences.length > 0 || sceneryWarnings.length > 0 || noted.length > 0) && (
@@ -318,6 +324,10 @@ export function Sidebar(props: Props) {
       )}
 
       {config && settings.style === 'elevation' && <Legend config={config} />}
+
+      <Section title="About">
+        <About />
+      </Section>
     </aside>
   );
 }

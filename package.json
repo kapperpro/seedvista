@@ -11,6 +11,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:web": "tsc --noEmit && vite build --mode web",
+    "build:site": "npm run build:web && node tools/build-site.mjs",
     "preview": "vite preview",
     "app": "npm run build && electron .",
     "installer": "npm run build && node installer/build.mjs"

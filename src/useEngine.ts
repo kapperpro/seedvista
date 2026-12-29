@@ -60,7 +60,7 @@ async function call(path: string, body?: BodyInit): Promise<unknown> {
     throw new Error('The program that runs mods has stopped. Start it again and reload this page.');
   }
   const isJson = response.headers.get('Content-Type')?.includes('json') ?? false;
-  if (!isJson) throw new Error('Mods can only be run if this page was started with the Terrain Seed Viewer program.');
+  if (!isJson) throw new Error('Mods can only be run if this page was started with the SeedVista program.');
   const result = (await response.json()) as { error?: string };
   if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
   return result;
