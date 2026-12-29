@@ -77,7 +77,7 @@ The installer is saved to `installer/output`.
 npm run build:web
 ```
 
-This saves a website to `dist-web` that any web server can host. `npm run build:site` puts it together with the introduction from `website` in `dist-site`, where the web version is at `/app`. Everything is calculated in the browser: datapacks and mods you add are not uploaded, and finished terrain is kept in the browser's storage. It cannot run mods that need their own code. Without WebGPU, terrain is calculated on the processor, which is slower.
+This saves a website to `dist-web` that any web server can host. The website around it is on the branch [`web-version`](https://github.com/kapperpro/seedvista/tree/web-version). Everything is calculated in the browser: datapacks and mods you add are not uploaded, and finished terrain is kept in the browser's storage. It cannot run mods that need their own code. Without WebGPU, terrain is calculated on the processor, which is slower.
 
 ### Compare with Minecraft
 
