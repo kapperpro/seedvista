@@ -2,9 +2,9 @@
 import type { BlendedNoise, NormalNoise, SimplexNoise } from 'deepslate/worldgen';
 
 // Gradient vectors, see SimplexNoise.GRADIENT.
-const GX = new Float64Array([1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0, 1, 0, -1, 0]);
-const GY = new Float64Array([1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1]);
-const GZ = new Float64Array([0, 0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 0, 1, 0, -1]);
+export const GX = new Float64Array([1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0, 1, 0, -1, 0]);
+export const GY = new Float64Array([1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1]);
+export const GZ = new Float64Array([0, 0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 0, 1, 0, -1]);
 
 const WRAP = 3.3554432e7;
 const wrap = (value: number) => (value < WRAP / 2 && value >= -WRAP / 2 ? value : value - Math.floor(value / WRAP + 0.5) * WRAP);
@@ -93,14 +93,14 @@ export class Octave {
 
 /** An octave at Y = 0. Blending along Y is done once for every pair of gradients, which leaves four corners of eight. */
 class FlatOctave {
-  private readonly p: Uint8Array;
-  private readonly xo: number;
-  private readonly zo: number;
+  readonly p: Uint8Array;
+  readonly xo: number;
+  readonly zo: number;
   /** Per X: the hash below and above. */
-  private readonly lower = new Uint8Array(256);
-  private readonly upper = new Uint8Array(256);
+  readonly lower = new Uint8Array(256);
+  readonly upper = new Uint8Array(256);
   /** Blended gradient per pair of hashes: factors of x and z, and the constant part. */
-  private readonly gradients = new Float64Array(256 * 4);
+  readonly gradients = new Float64Array(256 * 4);
 
   constructor({ p, xo, yo, zo }: Octave) {
     this.p = p;
@@ -181,9 +181,14 @@ export class FastNormalNoise {
 
   private flatOctaves?: FlatOctave[];
 
+  /** The octaves as `flat` uses them. */
+  flattened(): FlatOctave[] {
+    return (this.flatOctaves ??= this.octaves.map(octave => new FlatOctave(octave)));
+  }
+
   /** Same as `sample` at Y = 0, but faster. */
   flat(x: number, z: number): number {
-    const octaves = (this.flatOctaves ??= this.octaves.map(octave => new FlatOctave(octave)));
+    const octaves = this.flatOctaves ?? this.flattened();
     const { frequencies, amplitudes } = this;
     let value = 0;
     for (let i = 0; i < octaves.length; i += 1) {
@@ -311,6 +316,7 @@ const clampIsland = (value: number) => Math.min(80, Math.max(-100, value));
  * as `x - 2 * offset`; deepslate floors and adds, which distorts the outer islands, so its version is not used.
  */
 export function endIslands(noise: SimplexNoise, blockX: number, blockZ: number): number {
+  const { fround } = Math;
   const x = Math.trunc(blockX / 8);
   const z = Math.trunc(blockZ / 8);
   const halfX = Math.trunc(x / 2);
@@ -323,7 +329,8 @@ export function endIslands(noise: SimplexNoise, blockX: number, blockZ: number):
       const islandZ = halfZ + j;
       if (islandX * islandX + islandZ * islandZ <= 4096) continue;
       if (!hasIsland(cache, noise, islandX, islandZ)) continue;
-      const size = ((Math.abs(islandX) * 3439 + Math.abs(islandZ) * 147) % 13) + 9;
+      // Minecraft computes this in single precision, which rounds far away from the centre.
+      const size = (fround(fround(Math.abs(islandX) * 3439) + fround(Math.abs(islandZ) * 147)) % 13) + 9;
       const dx = (x % 2) - i * 2;
       const dz = (z % 2) - j * 2;
       height = Math.max(height, clampIsland(100 - Math.sqrt(dx * dx + dz * dz) * size));

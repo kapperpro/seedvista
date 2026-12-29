@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { IS_WEBSITE } from '../target.ts';
 import { readDatapack, type Datapack, type PackFile } from '../worldgen/datapack.ts';
 
 interface Props {
@@ -80,11 +81,14 @@ export function DatapackPanel({ packs, isRunning, onChange }: Props) {
                 </div>
                 <p className="text-xs text-slate-400">{pack.loaders.length > 0 && `${pack.loaders.join(' + ')} mod, `}{pack.fileCount} terrain {pack.fileCount === 1 ? 'file' : 'files'}
                   {pack.assets.size > 0 && `, ${pack.assets.size} texture and model files`}
-                  {pack.madeFor && `, for Minecraft ${pack.madeFor}`}
+                  {pack.madeFor && `, best shown with ${pack.madeFor}`}
                 </p>
-                {[...pack.warnings, ...(isRunning ? [] : pack.codeWarnings)].slice(0, 3).map(warning => (
-                  <p key={warning} className="mt-1 text-xs break-words text-amber-300">{warning}</p>
-                ))}
+                <PackWarnings warnings={[...(isRunning ? [] : pack.codeWarnings), ...pack.warnings]} />
+                {IS_WEBSITE && pack.needsCode && (
+                  <p role="alert" className="mt-2 rounded border border-rose-400 px-2 py-1.5 text-xs text-rose-200">
+                    Not supported on this website, which cannot run mods. The terrain shown is without that part and differs from the game.
+                  </p>
+                )}
               </li>
             ))}
           </ol>
@@ -92,6 +96,22 @@ export function DatapackPanel({ packs, isRunning, onChange }: Props) {
         </>
       )}
     </div>
+  );
+}
+
+function PackWarnings({ warnings }: { warnings: string[] }) {
+  const show = (warning: string) => <p key={warning} className="mt-1 text-xs break-words text-amber-300">{warning}</p>;
+  const rest = warnings.slice(4);
+  return (
+    <>
+      {warnings.slice(0, 4).map(show)}
+      {rest.length > 0 && (
+        <details>
+          <summary className="mt-1 cursor-pointer text-xs text-amber-300">{rest.length} more</summary>
+          {rest.map(show)}
+        </details>
+      )}
+    </>
   );
 }
 

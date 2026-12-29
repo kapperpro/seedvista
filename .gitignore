@@ -3,6 +3,7 @@ node_modules/
 
 # Built files, made again with "npm run build" and "npm run installer"
 /dist/
+/dist-web/
 /installer/app/
 /installer/output/
 
@@ -35,3 +36,6 @@ hs_err_pid*
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Website
+/seedvista-website.zip

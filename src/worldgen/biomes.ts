@@ -24,8 +24,10 @@ export function listBiomes(source: Json): string[] {
       const ids = [...new Set(climateEntries(source).map(entry => entry.biome))];
       return ids.length > 0 ? ids : ['minecraft:plains'];
     }
-    case 'checkerboard':
-      return [biomes].flat().filter((id): id is string => typeof id === 'string' && !id.startsWith('#')).map(withNamespace);
+    case 'checkerboard': {
+      const ids = [biomes].flat().filter((id): id is string => typeof id === 'string' && !id.startsWith('#')).map(withNamespace);
+      return ids.length > 0 ? ids : ['minecraft:plains'];
+    }
     case 'the_end': return END_BIOMES;
     default: return [typeof biome === 'string' ? withNamespace(biome) : 'minecraft:plains'];
   }
@@ -34,22 +36,86 @@ export function listBiomes(source: Json): string[] {
 interface ClimateNode {
   space: { min: number; max: number }[];
   children?: ClimateNode[];
-  thing?: () => number;
+  /** Of a leaf. */
+  biome?: number;
 }
 
 const DIMENSIONS = 7;
 
-/** deepslate's search tree for climates, flattened into arrays: same results, much faster. */
+/** Minecraft compares climates as whole numbers, which decides close cases. */
+const toWhole = (value: number) => Math.trunc(Math.fround(Math.fround(value) * 10000));
+
+function leafOf(parameters: Json, biome: number): ClimateNode {
+  const space = Climate.ParamPoint.fromJson(parameters).space().map(({ min, max }) => ({ min: toWhole(min), max: toWhole(max) }));
+  return { space, biome };
+}
+
+function parentOf(children: ClimateNode[]): ClimateNode {
+  const space = Array.from({ length: DIMENSIONS }, (_, i) => ({
+    min: children.reduce((min, child) => Math.min(min, child.space[i].min), Infinity),
+    max: children.reduce((max, child) => Math.max(max, child.space[i].max), -Infinity),
+  }));
+  return { space, children };
+}
+
+const CHILDREN = 6;
+const middleOf = ({ min, max }: { min: number; max: number }) => Math.trunc((min + max) / 2);
+
+/** Sorts by the middle of one climate parameter, then by those after it. */
+function sortBy(nodes: ClimateNode[], first: number, isAbsolute: boolean): ClimateNode[] {
+  const keyed = nodes.map(node => ({
+    node,
+    keys: node.space.map((_, i) => {
+      const middle = middleOf(node.space[(first + i) % DIMENSIONS]);
+      return isAbsolute ? Math.abs(middle) : middle;
+    }),
+  }));
+  keyed.sort((a, b) => {
+    const i = a.keys.findIndex((key, at) => key !== b.keys[at]);
+    return i < 0 ? 0 : a.keys[i] - b.keys[i];
+  });
+  return keyed.map(({ node }) => node);
+}
+
+/**
+ * Makes the same search tree as Minecraft, because its order decides where two biomes are equally close. deepslate's
+ * tree has other groups and a slightly different order.
+ */
+function buildTree(nodes: ClimateNode[]): ClimateNode {
+  if (nodes.length === 1) return nodes[0];
+  if (nodes.length <= CHILDREN) {
+    const keyed = nodes.map(node => ({ node, key: node.space.reduce((sum, range) => sum + Math.abs(middleOf(range)), 0) }));
+    return parentOf(keyed.sort((a, b) => a.key - b.key).map(({ node }) => node));
+  }
+  const size = CHILDREN ** Math.floor(Math.log(nodes.length - 0.01) / Math.log(CHILDREN));
+  let best = { cost: Infinity, first: 0, groups: [] as ClimateNode[] };
+  let sorted = nodes;
+  for (let first = 0; first < DIMENSIONS; first += 1) {
+    sorted = sortBy(sorted, first, false);
+    const groups: ClimateNode[] = [];
+    for (let at = 0; at < sorted.length; at += size) groups.push(parentOf(sorted.slice(at, at + size)));
+    const cost = groups.reduce((sum, { space }) => sum + space.reduce((all, { min, max }) => all + max - min, 0), 0);
+    if (cost < best.cost) best = { cost, first, groups };
+  }
+  return parentOf(sortBy(best.groups, best.first, true).map(({ children }) => buildTree(children!)));
+}
+
+/**
+ * The search tree for climates, flattened into arrays, which is much faster. Since Minecraft 26.4.1 the upper end of a
+ * range is no longer part of it, so everything from there on is 1 further away. That decides where two biomes are equally close.
+ */
 class ClimateTree {
   /** Per node: min and max of each climate parameter. */
   private readonly bounds: number[] = [];
   private readonly children: number[][] = [];
   private readonly biome: number[] = [];
+  private readonly excludesMax: boolean;
   private lastLeaf = -1;
   private best = -1;
   private bestDistance = Infinity;
 
-  constructor(root: ClimateNode) {
+  constructor(root: ClimateNode, excludesMax: boolean) {
+    this.excludesMax = excludesMax;
     this.add(root);
   }
 
@@ -86,8 +152,8 @@ class ClimateTree {
     const index = this.children.length;
     const children: number[] = [];
     this.children.push(children);
-    this.biome.push(node.children ? -1 : node.thing!());
-    for (const { min, max } of node.space) this.bounds.push(min, max);
+    this.biome.push(node.biome ?? -1);
+    for (const { min, max } of node.space) this.bounds.push(min, this.excludesMax ? max - 1 : max);
     for (const child of node.children ?? []) children.push(this.add(child));
     return index;
   }
@@ -144,11 +210,7 @@ export class BiomeSampler {
     this.kind = this.count < 2 ? 'fixed' : withoutNamespace(json.type);
     if (this.kind === 'checkerboard') this.checkerScale = Number(json.scale ?? 2);
     if (this.kind === 'multi_noise') {
-      const points = climateEntries(source).map(({ biome, parameters }) => {
-        const index = ids.indexOf(biome);
-        return [Climate.ParamPoint.fromJson(parameters), () => index] as [Climate.ParamPoint, () => number];
-      });
-      this.tree = new ClimateTree((new Climate.RTree(points) as unknown as { root: ClimateNode }).root);
+      this.tree = new ClimateTree(buildTree(climateEntries(source).map(({ biome, parameters }) => leafOf(parameters, ids.indexOf(biome)))), json.excludes_max === true);
     }
     this.climate = compileAtCorners(
       climateFunctions(randomState),
@@ -175,7 +237,7 @@ export class BiomeSampler {
 
   /** The biome at a height, given the climate of its column. */
   find(y: number, climate: (index: number, y: number) => number): number {
-    for (let i = 0; i < 6; i += 1) this.target[i] = climate(i, (y >> 2) * 4);
+    for (let i = 0; i < 6; i += 1) this.target[i] = toWhole(climate(i, (y >> 2) * 4));
     return this.tree!.find(this.target);
   }
 
@@ -186,7 +248,7 @@ export class BiomeSampler {
     switch (this.kind) {
       case 'multi_noise':
         this.moveTo(quartX, quartZ);
-        for (let i = 0; i < 6; i += 1) this.target[i] = this.evaluate(i, quartY);
+        for (let i = 0; i < 6; i += 1) this.target[i] = toWhole(this.evaluate(i, quartY));
         return this.tree!.find(this.target);
       case 'the_end': {
         const sectionX = x >> 4;

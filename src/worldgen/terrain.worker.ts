@@ -15,11 +15,11 @@ const send = (message: WorkerResponse, transfer: Transferable[] = []) => self.po
 
 let gpuPort: MessagePort | undefined;
 let gpuCount = 0;
-const gpuWaiting = new Map<number, (values: GpuReply['values']) => void>();
+const gpuWaiting = new Map<number, (reply: Omit<GpuReply, 'id'>) => void>();
 
 /** Asks the graphics card; gives null if that has to wait or cannot do it. */
-function askGpu(epoch: number, request: GpuRequest): Promise<GpuReply['values']> {
-  if (!gpuPort) return Promise.resolve(null);
+function askGpu(epoch: number, request: GpuRequest): Promise<Omit<GpuReply, 'id'>> {
+  if (!gpuPort) return Promise.resolve({ values: null, isUnavailable: true });
   const id = (gpuCount += 1);
   gpuPort.postMessage({ id, epoch, request } satisfies GpuMessage);
   return new Promise(resolve => gpuWaiting.set(id, resolve));
@@ -29,8 +29,8 @@ self.onmessage = async ({ data, ports }: MessageEvent<WorkerRequest>) => {
   try {
     if (data.type === 'connect') {
       [gpuPort] = ports;
-      gpuPort.onmessage = ({ data: { id, values } }: MessageEvent<GpuReply>) => {
-        gpuWaiting.get(id)?.(values);
+      gpuPort.onmessage = ({ data: { id, ...reply } }: MessageEvent<GpuReply>) => {
+        gpuWaiting.get(id)?.(reply);
         gpuWaiting.delete(id);
       };
       return;
@@ -54,9 +54,13 @@ self.onmessage = async ({ data, ports }: MessageEvent<WorkerRequest>) => {
     const { engine } = builder;
     const columns = engine && await fetchColumns(engine, builder.dimension, job, job.layer !== null || (job.kind === 'mesh' && job.caves !== false));
     const gpu: GpuData = {};
-    await Promise.all(builder.gpuRequests(job, job.kind).map(async request => {
-      gpu[request.kind] = await askGpu(epoch, request);
-    }));
+    const ask = async (request: GpuRequest): Promise<void> => {
+      const { values, isUnavailable } = await askGpu(epoch, request);
+      if (isUnavailable && request.instead) return ask(request.instead);
+      gpu[request.kind] = values;
+      if (isUnavailable) gpu.isUnavailable = true;
+    };
+    await Promise.all(builder.gpuRequests(job, job.kind).map(ask));
     if (epoch !== currentEpoch || !builder) return;
     if (job.kind === 'mesh') {
       const tile = builder.mesh(job, columns, gpu);

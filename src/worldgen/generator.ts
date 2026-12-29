@@ -15,17 +15,22 @@ import { climateFunctions } from './biomes.ts';
 import { SurfaceFinder } from './SurfaceFinder.ts';
 import { asObject, type DimensionConfig, type Json } from './types.ts';
 
+/** The climate of the nether keeps its old seeds, which deepslate only knows by the names used before 26.2. */
+const NETHER_CLIMATE: Record<string, bigint> = { 'minecraft:nether/temperature': 0n, 'minecraft:nether/vegetation': 1n };
+
 /**
  * With `legacy_random_source` vanilla still seeds each octave by name, only from the legacy random. deepslate switches
  * to the old sequential seeding whenever the random is not a XoroshiroRandom, so present the legacy one as such.
  */
 RandomState.prototype.getOrCreateNoise = function getOrCreateNoise(this: unknown, id: Identifier): NormalNoise {
-  const state = this as { noiseCache: Map<string, NormalNoise>; random: RandomState['random'] };
+  const state = this as { noiseCache: Map<string, NormalNoise>; random: RandomState['random']; seed: bigint };
   const key = id.toString();
   let noise = state.noiseCache.get(key);
   if (!noise) {
     let random = state.random.fromHashOf(key);
-    if (random instanceof LegacyRandom) {
+    if (random instanceof LegacyRandom && key in NETHER_CLIMATE) {
+      random = new LegacyRandom(state.seed + NETHER_CLIMATE[key]);
+    } else if (random instanceof LegacyRandom) {
       const legacy = random;
       random = Object.create(XoroshiroRandom.prototype, {
         forkPositional: { value: () => legacy.forkPositional() },
@@ -41,7 +46,7 @@ RandomState.prototype.getOrCreateNoise = function getOrCreateNoise(this: unknown
 const CAVES: Record<string, number> = { entrances: 1, spaghetti_2d: 1, spaghetti_roughness_function: 0, pillars: 0, noodle: 64 };
 const CAVE_NOISES = /^minecraft:cave_(layer|cheese)$/;
 
-/** The same world without caves, which cost most of the time and cannot be seen from afar. */
+/** The same world without caves, which are hard to see from afar: for computers whose graphics card cannot help. */
 export function withoutCaves(config: DimensionConfig): DimensionConfig {
   const visit = (json: Json): Json => {
     if (Array.isArray(json)) return json.map(visit);

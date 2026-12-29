@@ -2,7 +2,7 @@ const HIGH = 0x5de;
 const LOW = 0xece66d;
 const UNIT = 0x1000000;
 
-/** Java's random number generator, which Minecraft carves its caves with. The 48-bit state is kept in two halves. */
+/** Java's random number generator, which Minecraft carves caves and places structures with. The 48-bit state is kept in two halves. */
 export class JavaRandom {
   private high = 0;
   private low = 0;
@@ -42,9 +42,16 @@ export class JavaRandom {
     return this.high / UNIT;
   }
 
+  nextDouble(): number {
+    this.advance();
+    const upper = this.high * 4 + (this.low >>> 22);
+    this.advance();
+    return (upper * 2 ** 27 + this.high * 8 + (this.low >>> 21)) / 2 ** 53;
+  }
+
   private next31(): number {
     this.advance();
-    return this.high * 128 + (this.low >>> 17);
+    return (this.high << 7) | (this.low >>> 17);
   }
 
   private next32(): number {
@@ -53,8 +60,11 @@ export class JavaRandom {
   }
 
   private advance() {
+    // Remainders of numbers beyond 32 bits are slow, so they are taken by hand.
     const product = this.low * LOW + 0xb;
-    this.high = (this.high * LOW + this.low * HIGH + Math.floor(product / UNIT)) % UNIT;
-    this.low = product % UNIT;
+    const carry = Math.floor(product / UNIT);
+    const upper = this.high * LOW + this.low * HIGH + carry;
+    this.high = upper - Math.floor(upper / UNIT) * UNIT;
+    this.low = product - carry * UNIT;
   }
 }

@@ -175,7 +175,7 @@ fn endIslands(octave: u32) -> f32 {
       let island = vec2i(x / 2 + i, z / 2 + j);
       let place = vec2f(island);
       if (dot(place, place) <= 4096.0 || simplex(octave, island.x, island.y) >= -0.9) { continue; }
-      let size = f32((abs(island.x) * 3439 + abs(island.y) * 147) % 13 + 9);
+      let size = f32(i32(f32(abs(island.x) * 3439) + f32(abs(island.y) * 147)) % 13 + 9);
       height = max(height, clamp(100.0 - length(vec2f(f32(x % 2 - i * 2), f32(z % 2 - j * 2))) * size, -100.0, 80.0));
     }
   }
@@ -227,6 +227,8 @@ export interface Shader {
   inners: number;
   /** Whether more blended noise never means less terrain. */
   isMonotonic: boolean;
+  /** Whether outer() only combines inner values and Y, so that it can be called for every single block. */
+  isOuterCheap: boolean;
   octaves: Float32Array<ArrayBuffer>;
   permutations: Uint32Array<ArrayBuffer>;
   splines: Float32Array<ArrayBuffer>;
@@ -246,7 +248,8 @@ export class ShaderCompiler extends Compiler {
     const result = this.value(root, block);
     const bodies: string[] = [];
     const inners = this.inners as Node[];
-    bodies.push(`fn outer(${['y: f32', ...inners.map((_, k) => `i${k}: f32`)].join(', ')}) -> f32 {\n${batched(block.lines)}\nreturn ${result};\n}`);
+    const outer = batched(block.lines);
+    bodies.push(`fn outer(${['y: f32', ...inners.map((_, k) => `i${k}: f32`)].join(', ')}) -> f32 {\n${outer}\nreturn ${result};\n}`);
     /** Functions evaluated together, whose values end up in variables. */
     const write = (name: string, prefix: string, nodes: Node[]) => {
       const place: Place = { lines: [], known: [new Map()], isFlat: false, isInterpolated: false };
@@ -271,6 +274,7 @@ export class ShaderCompiler extends Compiler {
       ].join('\n'),
       inners: inners.length,
       isMonotonic: [root, ...inners.map(node => node.wrapped as Node)].every(node => this.growsWithBlended(node)),
+      isOuterCheap: !/\bF\d|\b(noise|blended|endIslands|splines)\(/.test(outer + result),
       octaves,
       permutations,
       splines: new Float32Array(this.splineTable),

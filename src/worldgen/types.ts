@@ -12,6 +12,9 @@ export const CATEGORIES = [
   'placed_feature',
   'configured_feature',
   'configured_carver',
+  'material_rule',
+  'material_condition',
+  'multi_noise_biome_source_parameter_list',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
@@ -57,6 +60,7 @@ export interface DimensionConfig {
   seaLevel: number;
   fluid: 'water' | 'lava' | 'none';
   hasCeiling: boolean;
+  /** How the terrain differs from Minecraft's. */
   warnings: string[];
   /** Set if a Minecraft server generates the terrain, see the engine folder. */
   engine?: EngineWorld;

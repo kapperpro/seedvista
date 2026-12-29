@@ -28,6 +28,12 @@ export interface CompiledDensity {
   inners: number;
   flatSize: number;
   blendedSize: number;
+  /** Size of the array `B` in the code. */
+  blockFlatSize: number;
+  /** The generated code, and what it calls `H` and `R`. */
+  source: string;
+  helpers: readonly unknown[];
+  runtime: typeof RUNTIME;
   /** Makes a corner the current one for the functions below. */
   select(corner: Corner): void;
   /** Fills `flat` of the current corner. */
@@ -214,11 +220,15 @@ outerSign(y0,y1,l,h){U++;lo=l;hi=h;Y0=y0;Y1=y1;${outerCode.join('')}return ${out
 };`;
     const build = new Function('H', 'R', 'I', source) as (
       helpers: unknown[], runtime: typeof RUNTIME, interpolate: (k: number) => number,
-    ) => Omit<CompiledDensity, 'inners' | 'flatSize' | 'blendedSize'>;
+    ) => Pick<CompiledDensity, 'select' | 'setup' | 'inner' | 'innerBounds' | 'innerBoundsTight' | 'outer' | 'extra' | 'outerSign'>;
     return {
       inners: this.inners.length,
       flatSize: this.flatCount,
       blendedSize: this.blendedCount * this.rows,
+      blockFlatSize: this.blockFlatCount + 1,
+      source,
+      helpers: this.helpers,
+      runtime: RUNTIME,
       ...build(this.helpers, RUNTIME, k => this.interpolate(k)),
     };
   }

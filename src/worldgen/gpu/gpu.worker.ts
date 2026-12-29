@@ -37,8 +37,8 @@ async function openDevice(): Promise<GPUDevice | null> {
   return opened;
 }
 
-const reply = ({ port, id }: Waiting, values: GpuReply['values']) =>
-  port.postMessage({ id, values } satisfies GpuReply, values ? [values.buffer] : []);
+const reply = ({ port, id, request }: Waiting, values: GpuReply['values']) =>
+  port.postMessage({ id, values, isUnavailable: !values && (generator?.lacks(request) ?? true) } satisfies GpuReply, values ? [values.buffer] : []);
 
 function pump() {
   while (running < MAX_RUNNING && waiting.length > 0) {
@@ -51,7 +51,8 @@ function pump() {
     const capacity = used.capacity(first);
     const batch: Waiting[] = [];
     waiting = waiting.filter(item => {
-      const fits = batch.length < capacity && item.request.kind === first.kind && item.request.size === first.size;
+      const { kind, size, step } = item.request;
+      const fits = batch.length < capacity && kind === first.kind && size === first.size && (kind !== 'blocks' || step === first.step);
       if (fits) batch.push(item);
       return !fits;
     });

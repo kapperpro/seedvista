@@ -1,6 +1,6 @@
 /** Computes terrain on the graphics card, many tiles at a time. */
 import { climateFunctions } from '../biomes.ts';
-import { createGenerator, withoutCaves } from '../generator.ts';
+import { createGenerator } from '../generator.ts';
 import type { DimensionConfig } from '../types.ts';
 import { COLUMN_VALUES, type GpuRequest } from './types.ts';
 import { ShaderCompiler, type Shader } from './wgsl.ts';
@@ -20,6 +20,8 @@ const COMPUTE = 4;
 
 /** Where results go. */
 const OUTPUT = 3;
+/** `blocks` reads there what `corners` gave. */
+const CORNERS = 5;
 
 /** Compiling takes a while, but depends on neither seed nor place. */
 const pipelines = new WeakMap<GPUDevice, Map<string, Promise<GPUComputePipeline>>>();
@@ -33,9 +35,19 @@ interface Kernel {
   stride: number;
 }
 
+/** The corners of the cells that a square of columns lies in. */
+function cornersOf({ x0, z0, step, size }: GpuRequest, cellWidth: number): GpuRequest {
+  const first = (from: number) => Math.floor(from / cellWidth);
+  return {
+    kind: 'corners', x0: first(x0) * cellWidth, z0: first(z0) * cellWidth, step: cellWidth,
+    size: first(x0 + (size - 1) * step) - first(x0) + 2,
+  };
+}
+
 export class GpuGenerator {
   private readonly device: GPUDevice;
   private readonly layout: GPUBindGroupLayout;
+  private cellWidth = 4;
   private readonly kernels = new Map<GpuRequest['kind'], Kernel>();
 
   /** Resolves once everything the graphics card can do is ready; some of it is sooner. */
@@ -47,19 +59,24 @@ export class GpuGenerator {
   constructor(device: GPUDevice, config: DimensionConfig, seed: bigint) {
     this.device = device;
     this.layout = device.createBindGroupLayout({
-      entries: Array.from({ length: 5 }, (_, binding) => ({
+      entries: Array.from({ length: 6 }, (_, binding) => ({
         binding, visibility: COMPUTE, buffer: { type: binding === OUTPUT ? 'storage' : 'read-only-storage' },
       })),
     });
     const report = (error: unknown) => console.info('Not on the graphics card:', error);
     const pending: Promise<void>[] = [];
-    const { warn } = console;
-    // deepslate finds functions without caves odd, and says so dozens of times.
-    console.warn = () => {};
+    const finish = (kind: GpuRequest['kind'], build: Promise<void>) => {
+      this.compiling.add(kind);
+      pending.push(build.catch(report).then(() => {
+        this.compiling.delete(kind);
+        this.onProgress();
+      }));
+    };
     // deepslate only knows one world at a time, so everything up to the shader code happens at once.
-    const prepare = (kind: GpuRequest['kind'], variant: DimensionConfig) => {
+    const prepare = (kind: GpuRequest['kind']) => {
       try {
-        const { randomState, cellHeight } = createGenerator(variant, seed);
+        const { randomState, cellWidth, cellHeight } = createGenerator(config, seed);
+        this.cellWidth = cellWidth;
         const rows = Math.floor(config.height / cellHeight) + 1;
         const firstRow = Math.floor(config.minY / cellHeight);
         const isColumns = kind === 'columns';
@@ -69,18 +86,17 @@ export class GpuGenerator {
         if (stride === 0) return;
         const grid = { rows, firstRow, cellHeight };
         const code = isColumns ? columnsCode(shader, grid, config) : cornersCode(shader, grid);
-        this.compiling.add(kind);
-        pending.push(this.build(kind, shader, code, stride).catch(report).then(() => {
-          this.compiling.delete(kind);
-          this.onProgress();
-        }));
+        const build = this.build(kind, shader, code, stride);
+        finish(kind, build);
+        if (isColumns || !shader.isOuterCheap) return;
+        const words = Math.ceil(config.height / 32);
+        finish('blocks', build.then(() => this.build('blocks', shader, blocksCode(shader, grid, cellWidth, words), words)));
       } catch (error) {
         report(error);
       }
     };
-    if (config.fluid !== 'none' && !config.hasCeiling) prepare('columns', withoutCaves(config));
-    prepare('corners', config);
-    console.warn = warn;
+    if (config.fluid !== 'none' && !config.hasCeiling) prepare('columns');
+    prepare('corners');
     this.ready = Promise.all(pending);
   }
 
@@ -110,50 +126,74 @@ export class GpuGenerator {
     return this.compiling.has(kind);
   }
 
-  can({ kind, x0, z0, step, size }: GpuRequest): boolean {
-    const reach = Math.max(Math.abs(x0), Math.abs(z0), Math.abs(x0 + size * step), Math.abs(z0 + size * step));
-    return this.kernels.has(kind) && reach < MAX_COORDINATE && this.bytes(kind, size) <= MAX_BYTES;
+  /** Whether requests of this kind failed to get ready. */
+  lacks({ kind }: GpuRequest): boolean {
+    return !this.compiling.has(kind) && !this.kernels.has(kind);
   }
 
-  private bytes(kind: GpuRequest['kind'], size: number): number {
+  can(request: GpuRequest): boolean {
+    const { kind, x0, z0, step, size } = request;
+    const reach = Math.max(Math.abs(x0), Math.abs(z0), Math.abs(x0 + size * step), Math.abs(z0 + size * step));
+    return this.kernels.has(kind) && reach < MAX_COORDINATE && this.bytes(request) <= MAX_BYTES;
+  }
+
+  private outputBytes({ kind, size }: GpuRequest): number {
     return size * size * this.kernels.get(kind)!.stride * 4;
   }
 
-  /** How many requests like this one can be computed at once. */
-  capacity({ kind, size }: GpuRequest): number {
-    return Math.max(1, Math.min(MAX_TILES, Math.floor(MAX_BYTES / this.bytes(kind, size))));
+  /** The most that has to be stored in one piece for a request. */
+  private bytes(request: GpuRequest): number {
+    const own = this.outputBytes(request);
+    return request.kind === 'blocks' ? Math.max(own, this.outputBytes(cornersOf(request, this.cellWidth))) : own;
   }
 
-  /** All requests must be of the same kind and size. */
+  /** How many requests like this one can be computed at once. */
+  capacity(request: GpuRequest): number {
+    return Math.max(1, Math.min(MAX_TILES, Math.floor(MAX_BYTES / this.bytes(request))));
+  }
+
+  /** All requests must be of the same kind and size, and for `blocks` also of the same step. */
   async run(requests: GpuRequest[]): Promise<Float32Array<ArrayBuffer>[]> {
     const { device } = this;
-    const { kind, size } = requests[0];
-    const { pipeline, octaves, permutations, splines } = this.kernels.get(kind)!;
-    const bytes = this.bytes(kind, size);
+    const bytes = this.outputBytes(requests[0]);
     const total = bytes * requests.length;
-    const tiles = device.createBuffer({ size: requests.length * 16, usage: USAGE.STORAGE | USAGE.COPY_DST });
-    device.queue.writeBuffer(tiles, 0, new Int32Array(requests.flatMap(({ x0, z0, step }) => [x0, z0, step, size])));
-    const output = device.createBuffer({ size: total, usage: USAGE.STORAGE | USAGE.COPY_SRC });
-    const staging = device.createBuffer({ size: total, usage: USAGE.MAP_READ | USAGE.COPY_DST });
+    const used: GPUBuffer[] = [];
+    const buffer = (size: number, usage: number) => {
+      const created = device.createBuffer({ size, usage });
+      used.push(created);
+      return created;
+    };
     try {
       const encoder = device.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, device.createBindGroup({
-        layout: this.layout,
-        entries: [octaves, permutations, tiles, output, splines].map((buffer, binding) => ({ binding, resource: { buffer } })),
-      }));
-      pass.dispatchWorkgroups(Math.ceil((size * size) / WORKGROUP), requests.length);
-      pass.end();
+      /** Adds the computation of some requests, and returns where the results will be. */
+      const compute = (list: GpuRequest[], given?: GPUBuffer): GPUBuffer => {
+        const { kind, size } = list[0];
+        const { pipeline, octaves, permutations, splines } = this.kernels.get(kind)!;
+        const tiles = buffer(list.length * 16, USAGE.STORAGE | USAGE.COPY_DST);
+        device.queue.writeBuffer(tiles, 0, new Int32Array(list.flatMap(({ x0, z0, step }) => [x0, z0, step, size])));
+        const output = buffer(this.outputBytes(list[0]) * list.length, USAGE.STORAGE | USAGE.COPY_SRC);
+        const corners = given ?? splines; // Something has to be there, even if it is not read.
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, device.createBindGroup({
+          layout: this.layout,
+          entries: [octaves, permutations, tiles, output, splines, corners].map((buffer, binding) => ({ binding, resource: { buffer } })),
+        }));
+        pass.dispatchWorkgroups(Math.ceil((size * size) / WORKGROUP), list.length);
+        pass.end();
+        return output;
+      };
+      const output = requests[0].kind === 'blocks'
+        ? compute(requests, compute(requests.map(request => cornersOf(request, this.cellWidth))))
+        : compute(requests);
+      const staging = buffer(total, USAGE.MAP_READ | USAGE.COPY_DST);
       encoder.copyBufferToBuffer(output, 0, staging, 0, total);
       device.queue.submit([encoder.finish()]);
       await staging.mapAsync(MAP_READ);
       const mapped = staging.getMappedRange();
       return requests.map((_, i) => new Float32Array(mapped.slice(i * bytes, (i + 1) * bytes)));
     } finally {
-      tiles.destroy();
-      output.destroy();
-      staging.destroy();
+      used.forEach(item => item.destroy());
     }
   }
 
@@ -176,10 +216,10 @@ interface Rows {
 const repeat = (count: number, of: (k: number) => string, separator = '\n') =>
   Array.from({ length: count }, (_, k) => of(k)).join(separator);
 
-function mainCode(stride: number, body: string): string {
+function mainCode(stride: number, body: string, type = 'f32', needsSetup = true): string {
   return `
 @group(0) @binding(2) var<storage, read> tiles: array<vec4i>;
-@group(0) @binding(3) var<storage, read_write> output: array<f32>;
+@group(0) @binding(3) var<storage, read_write> output: array<${type}>;
 @compute @workgroup_size(${WORKGROUP})
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let tile = tiles[id.y];
@@ -189,7 +229,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   X = f32(tile.x + i32(id.x % size) * tile.z);
   Z = f32(tile.y + i32(id.x / size) * tile.z);
   let base = (id.y * size * size + id.x) * ${stride}u;
-  setup();
+${needsSetup ? '  setup();' : ''}
 ${body}
 }`;
 }
@@ -202,6 +242,37 @@ function cornersCode({ code, inners }: Shader, { rows, firstRow, cellHeight }: R
     inner(y);
 ${repeat(inners, k => `    output[at + ${k}u] = INNER${k};`)}
   }`);
+}
+
+function blocksCode({ code, inners }: Shader, { rows, firstRow, cellHeight }: Rows, cellWidth: number, words: number): string {
+  const stride = rows * inners;
+  return `${code}
+@group(0) @binding(${CORNERS}) var<storage, read> corners: array<f32>;
+fn cellOf(at: i32) -> i32 { return i32(floor(f32(at) / ${cellWidth}.0)); }
+${mainCode(words, `
+  let origin = vec2i(cellOf(tile.x), cellOf(tile.y));
+  let side = cellOf(tile.x + (tile.w - 1) * tile.z) - origin.x + 2;
+  let cell = vec2i(cellOf(i32(X)), cellOf(i32(Z)));
+  let tx = X / ${cellWidth}.0 - f32(cell.x);
+  let tz = Z / ${cellWidth}.0 - f32(cell.y);
+  let place = cell - origin;
+  let north = u32(i32(id.y) * side * side + place.y * side + place.x) * ${stride}u;
+  let south = north + u32(side) * ${stride}u;
+  var bits: array<u32, ${words}>;
+${repeat(inners, k => `  var high${k} = 0.0;`)}
+  for (var row = 0; row < ${rows} * i32(ONE); row++) {
+    let at = u32(row) * ${inners}u;
+${repeat(inners, k => `    let low${k} = high${k};
+    high${k} = mix(mix(corners[north + at + ${k}u], corners[north + at + ${stride + k}u], tx), mix(corners[south + at + ${k}u], corners[south + at + ${stride + k}u], tx), tz);`)}
+    if (row == 0) { continue; }
+    let start = (row - 1) * ${cellHeight};
+    for (var dy = 0; dy < ${cellHeight} * i32(ONE); dy++) {
+      let t = f32(dy) / ${cellHeight}.0;
+      let y = start + dy;
+      if (outer(f32(y + ${firstRow * cellHeight})${repeat(inners, k => `, mix(low${k}, high${k}, t)`, '')}) > 0.0) { bits[y >> 5u] |= 1u << (u32(y) & 31u); }
+    }
+  }
+  for (var w = 0u; w < ${words}u * ONE; w++) { output[base + w] = bits[w]; }`, 'u32', false)}`;
 }
 
 function columnsCode({ code, inners, isMonotonic }: Shader, { rows, firstRow, cellHeight }: Rows, { fluid, seaLevel }: DimensionConfig): string {

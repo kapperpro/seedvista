@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { IS_WEBSITE } from '../target.ts';
 import type { EngineState } from '../useEngine.ts';
 import type { Datapack, PackFile } from '../worldgen/datapack.ts';
 import { themeFor } from '../worldgen/palette.ts';
@@ -8,6 +9,8 @@ import { VERSIONS, type VersionChoice, type VersionId } from '../worldgen/versio
 import { CachePanel } from './CachePanel.tsx';
 import { DatapackPanel } from './DatapackPanel.tsx';
 import { ModPanel } from './ModPanel.tsx';
+import { StructurePanel } from './StructurePanel.tsx';
+import type { StructureInfo } from '../structures/types.ts';
 import type { ViewMode } from './TerrainView.tsx';
 
 export interface Settings {
@@ -50,6 +53,13 @@ interface Props {
   autoVersion: VersionId;
   onVersionChange: (choice: VersionChoice) => void;
   onPacksChange: (update: (packs: PackFile[]) => PackFile[]) => void;
+  showsStructures: boolean;
+  onShowStructures: (isOn: boolean) => void;
+  structureInfo: StructureInfo | null;
+  structureError: string | null;
+  onRetryStructures: () => void;
+  hiddenStructures: ReadonlySet<string>;
+  onHideStructures: (hidden: ReadonlySet<string>) => void;
   status: string | null;
   error: string | null;
   onRetry: (() => void) | null;
@@ -70,7 +80,12 @@ export function Sidebar(props: Props) {
   const [z, setZ] = useState(String(settings.z));
   const changeRadius = useCallback((radius: number) => onChange({ radius }), [onChange]);
   const changeLayer = useCallback((layer: number) => onChange({ layer }), [onChange]);
-  const warnings = [...(config?.warnings ?? []), ...sceneryWarnings];
+  const differences = [
+    ...(config?.warnings ?? []),
+    ...(isRunningMods ? [] : packs.filter(pack => pack.needsCode).map(pack => `${pack.name} changes the world with program code, which is missing here.`)),
+  ];
+
+  const noted = packs.filter(pack => pack.warnings.length > 0 || (!isRunningMods && pack.codeWarnings.length > 0));
 
   const submitSeed = (event: FormEvent) => {
     event.preventDefault();
@@ -95,12 +110,20 @@ export function Sidebar(props: Props) {
         <h1 className="text-base font-semibold text-white">Terrain Seed Viewer</h1>
       </header>
 
-      {(status || error || warnings.length > 0) && (
+      {(status || error || differences.length > 0 || sceneryWarnings.length > 0 || noted.length > 0) && (
         <div className="space-y-1.5 border-b border-slate-800 px-4 py-3 text-xs">
           {status && <p role="status" className="text-slate-300">{status}</p>}
           {error && <p role="alert" className="break-words text-rose-300">{error}</p>}
           {onRetry && <button type="button" className={buttonClass} onClick={onRetry}>Try again</button>}
-          {warnings.map(warning => <p key={warning} className="break-words text-amber-300">{warning}</p>)}
+          {differences.length > 0 && (
+            <div role="alert" className="space-y-1.5 rounded border border-rose-400 px-2 py-1.5 break-words text-rose-200">
+              <p className="font-semibold">This terrain differs from Minecraft</p>
+              {differences.map(difference => <p key={difference}>{difference}</p>)}
+              {!IS_WEBSITE && hasMods && !isRunningMods && <p>Turn on “Run mods in Minecraft” to see it like in the game.</p>}
+            </div>
+          )}
+          {noted.length > 0 && <p className="break-words text-amber-300">Please read the notes on {noted.map(pack => pack.name).join(', ')} under “Packs and mods”.</p>}
+          {sceneryWarnings.map(warning => <p key={warning} className="break-words text-amber-300">{warning}</p>)}
         </div>
       )}
 
@@ -178,6 +201,23 @@ export function Sidebar(props: Props) {
         </p>
       </Section>
 
+      <Section title="Structures">
+        <Checkbox label="Show structures" checked={props.showsStructures && !isRunningMods} isDisabled={isRunningMods} onChange={props.onShowStructures} />
+        {isRunningMods
+          ? <p className="mt-2 text-xs text-amber-300">Structures are not shown while Minecraft runs the mods.</p>
+          : props.showsStructures && (
+            <StructurePanel
+              mode={mode}
+              info={props.structureInfo}
+              error={props.structureError}
+              onRetry={props.onRetryStructures}
+              hidden={props.hiddenStructures}
+              onHide={props.onHideStructures}
+              missingCode={packs.filter(pack => pack.needsCode).map(pack => pack.name)}
+            />
+          )}
+      </Section>
+
       {config && (
         <Section title="Height">
           <Checkbox
@@ -218,7 +258,7 @@ export function Sidebar(props: Props) {
           </select>
         </label>
         <div className="mt-3">
-          <Checkbox label="Show FPS and load (F3)" checked={settings.showStats} onChange={showStats => onChange({ showStats })} />
+          <Checkbox label={IS_WEBSITE ? 'Show FPS (F3)' : 'Show FPS and load (F3)'} checked={settings.showStats} onChange={showStats => onChange({ showStats })} />
         </div>
         {mode === '3d' && (
           <>
@@ -256,12 +296,26 @@ export function Sidebar(props: Props) {
 
       <Section title="Packs and mods">
         <DatapackPanel packs={packs} isRunning={isRunningMods} onChange={onPacksChange} />
-        {hasMods && <ModPanel isOn={isRunningMods} onToggle={onRunMods} engine={engine} onWorldType={onWorldType} />}
+        {hasMods && !IS_WEBSITE && <ModPanel isOn={isRunningMods} onToggle={onRunMods} engine={engine} onWorldType={onWorldType} />}
       </Section>
 
       <Section title="Temporary files">
         <CachePanel canDelete={!hasMods} />
       </Section>
+
+      {!isRunningMods && (
+        <Section title="Accuracy">
+          <details className="text-xs text-slate-400">
+            <summary className="cursor-pointer text-slate-300">What is never quite like in Minecraft</summary>
+            <ul className="mt-2 list-disc space-y-1 pl-4">
+              <li>Water and lava below ground (aquifers) are missing, which also changes some shores and sea floors.</li>
+              <li>Ore veins are not shown, and structures only as icons at their place. Very few of them can be wrong or missing.</li>
+              <li>Trees stand in other places.</li>
+              <li>Far terrain is rougher than near terrain.</li>
+            </ul>
+          </details>
+        </Section>
+      )}
 
       {config && settings.style === 'elevation' && <Legend config={config} />}
     </aside>
@@ -306,10 +360,10 @@ function Slider({ label, unit = '', min, max, step = 1, value, onCommit }: Slide
   );
 }
 
-function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+function Checkbox({ label, checked, isDisabled, onChange }: { label: string; checked: boolean; isDisabled?: boolean; onChange: (checked: boolean) => void }) {
   return (
     <label className="flex items-center gap-2 text-sm text-slate-200">
-      <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} className="accent-emerald-500" />
+      <input type="checkbox" checked={checked} disabled={isDisabled} onChange={event => onChange(event.target.checked)} className="accent-emerald-500" />
       {label}
     </label>
   );

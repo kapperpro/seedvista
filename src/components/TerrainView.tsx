@@ -3,6 +3,8 @@ import type { TextureLayer } from '../assets/blocks.ts';
 import { MapView } from '../views/MapView.ts';
 import { View3D } from '../views/View3D.ts';
 import type { HoverPoint, Point, TerrainViewer, ViewOptions } from '../views/types.ts';
+import { StructureStore, type StructureInput } from '../structures/StructureStore.ts';
+import type { Marker, StructureInfo } from '../structures/types.ts';
 import { StatsPanel } from './StatsPanel.tsx';
 import { TilePool } from '../worldgen/TilePool.ts';
 import type { World } from '../worldgen/types.ts';
@@ -21,19 +23,26 @@ interface Props {
   jump: Point;
   options: ViewOptions;
   showStats: boolean;
+  /** What is needed to find structures, or null to show none. */
+  structures: StructureInput | null;
+  /** Keys of the structure groups not to show. */
+  hiddenStructures: ReadonlySet<string>;
+  onStructures: (info: StructureInfo | null) => void;
   onRadius: (blocks: number) => void;
   onError: (message: string | null) => void;
 }
 
 export function TerrainView(props: Props) {
-  const { mode, onModeChange, world, textures, textureSize, seed, jump, options, showStats, onRadius, onError } = props;
+  const { mode, onModeChange, world, textures, textureSize, seed, jump, options, showStats, structures, hiddenStructures, onStructures, onRadius, onError } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const poolRef = useRef<TilePool | null>(null);
+  const storeRef = useRef<StructureStore | null>(null);
   const viewerRef = useRef<TerrainViewer | null>(null);
   /** Where the view currently is; survives switching between 2D and 3D. */
   const centerRef = useRef<Point>(jump);
   const optionsRef = useRef(options);
   const [hover, setHover] = useState<HoverPoint | null>(null);
+  const [structure, setStructure] = useState<Marker | null>(null);
   const [center, setCenter] = useState<Point>(jump);
   const [pending, setPending] = useState(0);
   /** Counts failures of the graphics card. */
@@ -56,9 +65,20 @@ export function TerrainView(props: Props) {
   }, [onError]);
 
   useEffect(() => {
+    const store = new StructureStore(onStructures);
+    storeRef.current = store;
+    return () => {
+      storeRef.current = null;
+      store.dispose();
+    };
+  }, [onStructures]);
+
+  useEffect(() => {
     const events = {
       onHover: setHover,
+      onStructure: setStructure,
       onMove: ({ x, z }: Point) => {
+        storeRef.current?.changed();
         const point = { x: Math.floor(x), z: Math.floor(z) };
         centerRef.current = point;
         setCenter(old => (old.x === point.x && old.z === point.z ? old : point));
@@ -75,7 +95,10 @@ export function TerrainView(props: Props) {
       ? new View3D(containerRef.current!, centerRef.current, optionsRef.current, events)
       : new MapView(containerRef.current!, centerRef.current, optionsRef.current, events);
     viewerRef.current = viewer;
+    storeRef.current?.setViewer(viewer);
     return () => {
+      storeRef.current?.setViewer(null);
+      setStructure(null);
       viewerRef.current = null;
       viewer.dispose();
       setHover(null);
@@ -98,6 +121,9 @@ export function TerrainView(props: Props) {
     optionsRef.current = options;
     viewerRef.current?.setOptions(options);
   }, [options]);
+
+  useEffect(() => storeRef.current?.configure(structures, seed), [structures, seed, onStructures]);
+  useEffect(() => storeRef.current?.setHidden(hiddenStructures), [hiddenStructures, onStructures]);
 
   const lastJump = useRef(jump);
   useEffect(() => {
@@ -131,6 +157,14 @@ export function TerrainView(props: Props) {
       <div className="pointer-events-none absolute bottom-3 left-3 flex flex-col items-start gap-1.5 font-mono text-xs tabular-nums text-slate-200">
         {pending > 0 && (
           <span className="rounded bg-slate-950/80 px-2.5 py-1.5">Generating: {pending} tiles left</span>
+        )}
+        {structure && (
+          <span className="rounded border border-white/60 bg-slate-950/90 px-2.5 py-1.5 font-sans text-sm font-medium text-white">
+            {structure.name}
+            <span className="ml-2 font-mono text-xs font-normal text-slate-300">
+              {!structure.id.startsWith('minecraft:') && <>{structure.id} · </>}X {structure.x} · Z {structure.z}
+            </span>
+          </span>
         )}
         {hover && (
           <span className="rounded bg-slate-950/80 px-2.5 py-1.5 font-sans text-sm font-medium text-white">

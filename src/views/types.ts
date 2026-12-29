@@ -1,4 +1,5 @@
 import type { TextureLayer } from '../assets/blocks.ts';
+import type { Marker } from '../structures/types.ts';
 import type { Biome, TileJob, TileResult, World } from '../worldgen/types.ts';
 
 export interface Point {
@@ -9,6 +10,12 @@ export interface Point {
 export interface HoverPoint extends Point {
   y: number;
   biome: Biome;
+}
+
+/** Part of the world around a point, in blocks. */
+export interface Area extends Point {
+  reachX: number;
+  reachZ: number;
 }
 
 export interface ViewOptions {
@@ -24,6 +31,8 @@ export interface ViewOptions {
 
 export interface ViewEvents {
   onHover(point: HoverPoint | null): void;
+  /** The pointer is on this structure. */
+  onStructure(marker: Marker | null): void;
   /** The center of the view moved, in blocks. */
   onMove(center: Point): void;
   /** The tiles the view is missing, most important first. Replaces earlier requests. */
@@ -50,9 +59,21 @@ export interface TerrainViewer {
   setOptions(options: ViewOptions): void;
   moveTo(center: Point): void;
   addTile(result: TileResult): void;
+  /**
+   * Where to show structures that are `spacing` blocks apart, or null if they would be too close together on screen.
+   * With more `kinds` of them, there is less room for each.
+   */
+  structureArea(spacing: number, kinds: number): Area | null;
+  setMarkers(markers: Marker[]): void;
   getStats(): ViewStats;
   dispose(): void;
 }
+
+/** Size of structure icons in screen pixels. */
+export const ICON_SIZE = 22;
+
+/** Screen pixels there have to be between structures of one kind. */
+export const iconSpacing = (kinds: number) => Math.min(60, Math.max(ICON_SIZE, 14 * Math.sqrt(kinds)));
 
 /** Gives the keys back to the view, from whichever field was used last. */
 export function takeFocus() {
@@ -95,8 +116,8 @@ export class MovementKeys {
 
   private readonly down = (event: KeyboardEvent) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target instanceof Element && event.target.closest('input, select, textarea')) return;
-    if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button')) return;
+    if (event.target instanceof Element && event.target.closest('input:not([type=checkbox]), select, textarea')) return;
+    if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button, input')) return;
     if (!/^(Key[WASDEQ]|Space|Arrow(Up|Down|Left|Right)|Shift(Left|Right))$/.test(event.code)) return;
     if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
     this.held.add(event.code);

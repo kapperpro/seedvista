@@ -117,6 +117,9 @@ async function start(request, origin) {
       else if (mod.isDatapack) datapacks.push({ file, name });
     }
     if (mods.length === 0) throw new Error('There is no mod to run');
+    if (request.version && !VERSIONS.includes(request.version)) {
+      throw new Error(`Mods cannot be run in Minecraft ${request.version} yet, only in ${VERSIONS.join(' and ')}. Choose one of these versions, or let it be chosen automatically.`);
+    }
 
     const loader = 'Fabric';
     const other = mods.find(mod => !mod.loaders.includes(loader));

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { IS_WEBSITE } from '../target.ts';
 import type { ViewStats } from '../views/types.ts';
 
 interface Usage {
@@ -47,6 +48,8 @@ export function StatsPanel({ getStats }: { getStats: () => ViewStats | null }) {
   }, [getStats]);
 
   useEffect(() => {
+    // Pages cannot find that out by themselves.
+    if (IS_WEBSITE) return undefined;
     let isCancelled = false;
     let timer = 0;
     const ask = async () => {

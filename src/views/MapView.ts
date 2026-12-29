@@ -1,8 +1,10 @@
 import type { TextureLayer } from '../assets/blocks.ts';
+import { structureIcon } from '../structures/icons.ts';
+import type { Marker } from '../structures/types.ts';
 import { themeFor } from '../worldgen/palette.ts';
 import { VOID } from '../worldgen/SurfaceFinder.ts';
 import { TILE_SAMPLES, tileKey, type TileJob, type TileResult, type World } from '../worldgen/types.ts';
-import { MovementKeys, preventAutoscroll, takeFocus, type Point, type TerrainViewer, type ViewEvents, type ViewOptions } from './types.ts';
+import { ICON_SIZE, iconSpacing, MovementKeys, preventAutoscroll, takeFocus, type Area, type Point, type TerrainViewer, type ViewEvents, type ViewOptions } from './types.ts';
 
 const N = TILE_SAMPLES;
 /** Screen pixels per block. */
@@ -33,6 +35,8 @@ export class MapView implements TerrainViewer {
   private readonly tiles = new Map<string, Tile>();
   private readonly pointers = new Map<number, { x: number; y: number }>();
 
+  private markers: Marker[] = [];
+  private marker: Marker | null = null;
   private world: World | null = null;
   private layer: number | null;
   /** The layer shown before, whose tiles stand in while new ones load. */
@@ -108,6 +112,21 @@ export class MapView implements TerrainViewer {
       if (this.tiles.size <= this.maxTiles) break;
       this.tiles.delete(key);
     }
+    this.invalidate();
+  }
+
+  structureArea(spacing: number, kinds: number): Area | null {
+    if (spacing * this.scale < iconSpacing(kinds)) return null;
+    // Icons can reach into the screen from outside.
+    const reach = (size: number) => (size / 2 + ICON_SIZE) / this.scale;
+    return { x: this.x, z: this.z, reachX: reach(this.width), reachZ: reach(this.height) };
+  }
+
+  setMarkers(markers: Marker[]) {
+    if (markers.length === 0 && this.markers.length === 0) return;
+    // Those further south are in front.
+    this.markers = markers.sort((a, b) => a.z - b.z);
+    this.reportHover();
     this.invalidate();
   }
 
@@ -236,6 +255,31 @@ export class MapView implements TerrainViewer {
       }
       drawTile(job, 2);
     }
+    this.drawMarkers(ratio);
+  }
+
+  private drawMarkers(ratio: number) {
+    const { context } = this;
+    context.imageSmoothingEnabled = true;
+    const draw = (marker: Marker, size: number) => {
+      const x = Math.round(((marker.x + 0.5 - this.x) * this.scale + (this.width - size) / 2) * ratio) / ratio;
+      const y = Math.round(((marker.z + 0.5 - this.z) * this.scale + (this.height - size) / 2) * ratio) / ratio;
+      context.drawImage(structureIcon(marker.id, Math.max(2, Math.round(2 * ratio))), x, y, size, size);
+    };
+    for (const marker of this.markers) if (marker !== this.marker) draw(marker, ICON_SIZE);
+    if (this.marker) draw(this.marker, ICON_SIZE * 1.4);
+  }
+
+  /** The icon drawn at a place on screen. */
+  private markerAt(px: number, py: number): Marker | null {
+    const { x, z } = this.toWorld(px, py);
+    const reach = ICON_SIZE / 2 / this.scale;
+    // The last one drawn is on top.
+    for (let i = this.markers.length - 1; i >= 0; i -= 1) {
+      const marker = this.markers[i];
+      if (Math.abs(marker.x + 0.5 - x) <= reach && Math.abs(marker.z + 0.5 - z) <= reach) return marker;
+    }
+    return null;
   }
 
   private columnAt(x: number, z: number): { y: number; biome: number } | null {
@@ -254,6 +298,10 @@ export class MapView implements TerrainViewer {
   }
 
   private reportHover() {
+    const marker = this.hover && this.markerAt(this.hover.x, this.hover.y);
+    if (marker?.id !== this.marker?.id || marker?.x !== this.marker?.x || marker?.z !== this.marker?.z) this.events.onStructure(marker);
+    if (marker !== this.marker) this.invalidate();
+    this.marker = marker;
     if (!this.hover) {
       this.events.onHover(null);
       return;
@@ -297,6 +345,9 @@ export class MapView implements TerrainViewer {
     takeFocus();
     this.pointers.set(event.pointerId, this.local(event));
     this.canvas.style.cursor = 'grabbing';
+    // Fingers touch without moving there first.
+    this.hover = this.local(event);
+    this.reportHover();
   };
 
   private readonly handleMove = (event: PointerEvent) => {

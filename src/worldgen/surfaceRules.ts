@@ -5,6 +5,9 @@ import { asObject, blockName, withNamespace, withoutNamespace, type Biome, type 
 
 const BAND_COUNT = 192;
 
+/** Stands for a biome that is only looked up if a rule asks for it. */
+export const UNKNOWN_BIOME = -1;
+
 /** The position a surface rule is asked about. */
 export interface SurfacePosition {
   x: number;
@@ -57,6 +60,9 @@ export class SurfaceRules {
     x: 0, y: 0, z: 0, biome: 0, depth: 1, waterY: -Infinity, preliminaryY: -Infinity, steep: false,
   };
 
+  /** Gives the biome at `position` if that is unknown. */
+  findBiome: () => number = () => 0;
+
   private readonly config: DimensionConfig;
   private readonly biomes: Biome[];
   private readonly blockIndex: Map<string, number>;
@@ -93,6 +99,12 @@ export class SurfaceRules {
     }
     const block = this.rule();
     return block < 0 ? this.defaultBlock : block;
+  }
+
+  private biome(): number {
+    const { position } = this;
+    if (position.biome === UNKNOWN_BIOME) position.biome = this.findBiome();
+    return position.biome;
   }
 
   private block(id: string): number {
@@ -181,7 +193,7 @@ export class SurfaceRules {
       case 'biome': {
         const ids = [condition.biome_is].flat().filter(id => typeof id === 'string').map(withNamespace);
         const included = this.biomes.map(biome => ids.includes(biome.id));
-        return () => included[position.biome];
+        return () => included[this.biome()];
       }
       case 'noise_threshold': {
         const noise = this.noise(withNamespace(String(condition.noise)));
@@ -228,7 +240,7 @@ export class SurfaceRules {
         return () =>
           position.y + (withDepth ? position.depth : 0) >= position.waterY + offset + this.surfaceDepth * multiplier;
       }
-      case 'temperature': return () => isFrozen(this.biomes[position.biome], position.y);
+      case 'temperature': return () => isFrozen(this.biomes[this.biome()], position.y);
       case 'steep': return () => position.steep;
       case 'hole': return () => this.surfaceDepth <= 0;
       case 'above_preliminary_surface': return () => position.y >= position.preliminaryY + this.surfaceDepth - 8;

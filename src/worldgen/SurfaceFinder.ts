@@ -1,5 +1,8 @@
 import type { DensityFunction } from 'deepslate/worldgen';
+import { highestBelow, type BlockBits } from './BlockBits.ts';
+import type { CarvedArea } from './carvers.ts';
 import { compileDensity, type CompiledDensity, type Corner } from './compileDensity.ts';
+import { WasmScanner } from './wasm/WasmScanner.ts';
 
 /** Thin pieces that begin above this share of the height hang from the roof. */
 const ROOF_SHARE = 0.68;
@@ -29,12 +32,14 @@ export interface CornerValues {
 export interface ScanOptions {
   /** Ignores everything above this Y, as if the world were cut open there. */
   layer?: number | null;
-  /** Whether a block was dug out. */
-  carved?: ((x: number, y: number, z: number) => boolean) | null;
+  /** What was dug out of the same columns. */
+  carved?: CarvedArea | null;
   /** Called for every column once its surface is known. Only then, `climate` gives values near that column. */
   onColumn?: ((index: number, x: number, z: number, top: number) => void) | null;
   /** What to use instead of computing it. */
   corners?: CornerValues | null;
+  /** The same, but with all solid blocks known already. */
+  blocks?: BlockBits | null;
 }
 
 export interface RunOptions extends ScanOptions {
@@ -51,6 +56,10 @@ export class SurfaceFinder {
   private readonly firstRow: number;
   private readonly density: CompiledDensity;
   private readonly cornerPool: Corner[] = [];
+  /** Does the same in less time. Null if that is impossible here, undefined until it is needed. */
+  private scanner: WasmScanner | null | undefined;
+  /** Whether `climate` has to ask it. */
+  private isScannerActive = false;
 
   // Bounds of the inner functions: scratch for one corner row, and the union over a cell.
   private readonly rowLow: Float64Array;
@@ -105,10 +114,14 @@ export class SurfaceFinder {
    * Samples `size` × `size` columns, `step` blocks apart, starting at (x0, z0), which must be multiples of `step`.
    * Row-major (z, x).
    */
-  sample(x0: number, z0: number, step: number, size: number, { layer = null, carved = null, onColumn = null, corners = null }: ScanOptions = {}): Int16Array {
+  sample(x0: number, z0: number, step: number, size: number, options: ScanOptions = {}): Int16Array {
+    const { layer = null, carved = null, onColumn = null, corners = null, blocks = null } = options;
+    this.isScannerActive = false;
     this.known = corners;
     this.runs = null;
     this.stepY = 1;
+    this.maxDepth = Infinity;
+    if (blocks) return this.read(x0, z0, step, size, blocks, options);
     return this.scan(x0, z0, step, size, layer, carved, onColumn);
   }
 
@@ -117,19 +130,33 @@ export class SurfaceFinder {
    * from the top down, the upper (exclusive) and lower Y of each.
    */
   sampleRuns(
-    x0: number, z0: number, step: number, size: number, { layer = null, carved = null, onColumn = null, corners = null, stepY, maxDepth }: RunOptions,
+    x0: number, z0: number, step: number, size: number, options: RunOptions,
   ): { tops: Int16Array; runs: number[][] } {
+    const { layer = null, carved = null, onColumn = null, corners = null, blocks = null, stepY, maxDepth } = options;
+    this.isScannerActive = false;
     this.known = corners;
     const runs = Array.from({ length: size * size }, () => [] as number[]);
     this.runs = runs;
     this.stepY = Math.min(stepY, this.options.cellHeight);
     this.maxDepth = maxDepth;
+    if (blocks) return { tops: this.read(x0, z0, step, size, blocks, options), runs };
     return { tops: this.scan(x0, z0, step, size, layer, carved, onColumn), runs };
   }
 
   /** The value of a climate function, see `onColumn`, at the north-western corner of the column's cell. */
   climate(index: number, y: number): number {
-    return this.density.extra(index, y);
+    return this.isScannerActive ? this.scanner!.extra(index, y) : this.density.extra(index, y);
+  }
+
+  private createScanner(): WasmScanner | null {
+    const { minY, height, cellWidth, cellHeight } = this.options;
+    const { rows, firstRow } = this;
+    try {
+      return new WasmScanner(this.density, { minY, height, cellWidth, cellHeight, rows, firstRow });
+    } catch (error) {
+      console.warn('Terrain is computed without WebAssembly, which takes longer.', error);
+      return null;
+    }
   }
 
   private scan(
@@ -140,26 +167,44 @@ export class SurfaceFinder {
     this.carved = carved;
     const tops = new Int16Array(size * size).fill(VOID);
     const w = this.options.cellWidth;
-    let used = 0;
-    const corner = (x: number, z: number, index: number) => {
-      const result = (this.cornerPool[used] ??= this.createCorner());
-      this.resetCorner(result, x, z, index);
-      used += 1;
-      return result;
+    const scanner = this.known ? null : (this.scanner ??= this.scanner === null ? null : this.createScanner());
+    this.isScannerActive = scanner !== null;
+    /** Corners go by their number in the pool. */
+    const reset = (number: number, x: number, z: number, index: number) => {
+      if (scanner) scanner.reset(number, x, z);
+      else this.resetCorner((this.cornerPool[number] ??= this.createCorner()), x, z, index);
+    };
+    const scanCell = (numbers: number[], cellX: number, cellZ: number, index: number[], xs: number[], zs: number[]) => {
+      if (!scanner) {
+        this.scanCell(numbers.map(number => this.cornerPool[number]), cellX, cellZ, index, xs, zs, tops);
+        return;
+      }
+      const { runs, stepY, maxDepth } = this;
+      const hasRoof = this.options.hasCeiling && layer === null;
+      scanner.scanCell({
+        corners: numbers, cellX, cellZ, index, xs, zs, tops, runs, stepY, maxDepth, topRow: this.topRow(), layer, hasRoof,
+      });
+      if (hasRoof && runs) this.dropAllHanging(index, tops, runs);
+    };
+    const select = (number: number) => {
+      if (scanner) scanner.select(number);
+      else {
+        this.density.select(this.cornerPool[number]);
+        if (this.known) this.density.setup();
+      }
     };
 
     if (step % w === 0) {
       // Every column is a cell corner, so there is nothing to interpolate sideways.
+      scanner?.prepare(1, carved?.bits ?? null);
       for (let j = 0; j < size; j += 1) {
         for (let i = 0; i < size; i += 1) {
-          used = 0;
           const x = x0 + i * step;
           const z = z0 + j * step;
-          const at = corner(x, z, j * size + i);
-          this.scanCell([at], x, z, [j * size + i], [x], [z], tops);
+          reset(0, x, z, j * size + i);
+          scanCell([0], x, z, [j * size + i], [x], [z]);
           if (onColumn) {
-            this.density.select(at);
-            if (this.known) this.density.setup();
+            select(0);
             onColumn(j * size + i, x, z, tops[j * size + i]);
           }
         }
@@ -171,9 +216,12 @@ export class SurfaceFinder {
     const firstZ = Math.floor(z0 / w);
     const cellsX = Math.floor((x0 + (size - 1) * step) / w) - firstX + 1;
     const cellsZ = Math.floor((z0 + (size - 1) * step) / w) - firstZ + 1;
-    const corners: Corner[] = [];
+    scanner?.prepare((cellsX + 1) * (cellsZ + 1), carved?.bits ?? null);
     for (let j = 0; j <= cellsZ; j += 1) {
-      for (let i = 0; i <= cellsX; i += 1) corners.push(corner((firstX + i) * w, (firstZ + j) * w, corners.length));
+      for (let i = 0; i <= cellsX; i += 1) {
+        const number = j * (cellsX + 1) + i;
+        reset(number, (firstX + i) * w, (firstZ + j) * w, number);
+      }
     }
     const groups = Array.from({ length: cellsX * cellsZ }, () => ({
       index: [] as number[],
@@ -194,16 +242,114 @@ export class SurfaceFinder {
       const i = cell % cellsX;
       const j = Math.floor(cell / cellsX);
       const at = j * (cellsX + 1) + i;
-      this.scanCell(
-        [corners[at], corners[at + 1], corners[at + cellsX + 1], corners[at + cellsX + 2]],
-        (firstX + i) * w, (firstZ + j) * w, index, xs, zs, tops,
-      );
+      scanCell([at, at + 1, at + cellsX + 1, at + cellsX + 2], (firstX + i) * w, (firstZ + j) * w, index, xs, zs);
       if (!onColumn) return;
-      this.density.select(corners[at]);
-      if (this.known) this.density.setup();
+      select(at);
       index.forEach((column, n) => onColumn(column, xs[n], zs[n], tops[column]));
     });
     return tops;
+  }
+
+  /** Finds the same as `scan`, but knowing which blocks are solid. */
+  private read(x0: number, z0: number, step: number, size: number, blocks: BlockBits, { layer = null, carved = null, onColumn = null }: ScanOptions): Int16Array {
+    const { cellWidth: w, hasCeiling, minY, height } = this.options;
+    const { runs, stepY, maxDepth } = this;
+    const { stride } = blocks;
+    const tops = new Int16Array(size * size).fill(VOID);
+    const column = new Uint32Array(stride);
+    const dug = carved?.bits;
+    const middle = (stepY - 1) >> 1;
+    // The lowest bit of every `stepY`.
+    let firsts = 0;
+    for (let bit = 0; bit < 32; bit += stepY) firsts |= 1 << bit;
+    const ceiling = layer === null ? height : Math.min(height, layer + 1 - minY);
+
+    for (let index = 0; index < size * size; index += 1) {
+      const start = index * stride;
+      for (let n = 0; n < stride; n += 1) {
+        let word = blocks.words[start + n];
+        if (dug) word &= ~dug.words[start + n];
+        if (stepY > 1) {
+          word = (word >>> middle) & firsts;
+          word = (word << stepY) - word;
+        }
+        column[n] = word;
+      }
+      let from = ceiling;
+      if (hasCeiling && layer === null) {
+        from = highestBelow(column, from, -1);
+        if (from < 0) {
+          tops[index] = minY + height; // solid from floor to roof
+          runs?.[index].push(minY + height, minY);
+          continue;
+        }
+      }
+      let top = highestBelow(column, from) + 1;
+      if (top === 0) continue;
+      tops[index] = minY + top;
+      if (!runs) continue;
+      const run = runs[index];
+      /** Everything below counts as solid. */
+      const limit = Math.ceil((top - maxDepth) / stepY) * stepY;
+      while (top > 0) {
+        const air = highestBelow(column, top, -1);
+        if (air < limit || air < 0) {
+          run.push(minY + top, minY);
+          break;
+        }
+        run.push(minY + top, minY + air + 1);
+        top = Math.max(limit, highestBelow(column, air) + 1);
+      }
+      if (hasCeiling && layer === null) {
+        this.dropHanging(run);
+        tops[index] = run[0];
+      }
+    }
+
+    if (onColumn) {
+      const corner = (this.cornerPool[0] ??= this.createCorner());
+      corner.blended.fill(NaN);
+      const cellsOf = (from: number) => {
+        const cells: { at: number; columns: number[] }[] = [];
+        for (let i = 0; i < size; i += 1) {
+          const at = Math.floor((from + i * step) / w) * w;
+          if (cells.at(-1)?.at !== at) cells.push({ at, columns: [] });
+          cells.at(-1)!.columns.push(i);
+        }
+        return cells;
+      };
+      const cellsX = cellsOf(x0);
+      for (const { at: z, columns: js } of cellsOf(z0)) {
+        for (const { at: x, columns: is } of cellsX) {
+          corner.x = x;
+          corner.z = z;
+          this.density.select(corner);
+          this.density.setup();
+          for (const j of js) for (const i of is) onColumn(j * size + i, x0 + i * step, z0 + j * step, tops[j * size + i]);
+        }
+      }
+    }
+    return tops;
+  }
+
+  /** The highest row to look at. */
+  private topRow(): number {
+    const { layer } = this;
+    const last = this.rows - 2;
+    return layer === null ? last : Math.min(last, Math.floor(layer / this.options.cellHeight) - this.firstRow);
+  }
+
+  private dropAllHanging(index: number[], tops: Int16Array, runs: number[][]) {
+    for (const column of index) {
+      this.dropHanging(runs[column]);
+      tops[column] = runs[column][0] ?? tops[column];
+    }
+  }
+
+  /** Without the roof, what hung from it would float in the air. */
+  private dropHanging(run: number[]) {
+    const { minY, height } = this.options;
+    while (run.length >= 4 && run[0] > minY + height * ROOF_SHARE && run[0] - run[1] < 16 && run[1] - run[2] >= 4) run.splice(0, 2);
   }
 
   private createCorner(): Corner {
@@ -365,12 +511,11 @@ export class SurfaceFinder {
     const limits = new Float64Array(count).fill(-Infinity);
     const middle = (stepY - 1) >> 1;
 
-    const topRow = layer === null ? this.rows - 2 : Math.min(this.rows - 2, Math.floor(layer / cellHeight) - this.firstRow);
     // Whole stretches of sky or rock are skipped at once, longer ones after each success.
     let span = MAX_SPAN;
     let first = true;
     let isSky = true;
-    for (let row = topRow; row >= 0 && remaining > 0; row -= 1) {
+    for (let row = this.topRow(); row >= 0 && remaining > 0; row -= 1) {
       let sign = 0;
       let bottomRow = row;
       if (this.known) sign = this.signOfKnownRow(row);
@@ -445,7 +590,7 @@ export class SurfaceFinder {
           }
           this.ty = (dy + middle) / cellHeight;
           const y = y0 + dy + middle;
-          const solid = density.outer(x, y, z) > 0 && !carved?.(x, y, z);
+          const solid = density.outer(x, y, z) > 0 && !carved?.has(x, y, z);
           if (solid) {
             if (state[n] !== 1) continue;
             const top = Math.min(y0 + dy + stepY, layer === null ? Infinity : layer + 1);
@@ -473,11 +618,7 @@ export class SurfaceFinder {
         tops[index[n]] = minY + height; // solid from floor to roof
         runs?.[index[n]].push(minY + height, minY);
       } else if (state[n] === 2) runs![index[n]].push(minY);
-      if (!hasCeiling || layer !== null || !runs) continue;
-      // Without the roof, what hung from it would float in the air.
-      const run = runs[index[n]];
-      while (run.length >= 4 && run[0] > minY + height * ROOF_SHARE && run[0] - run[1] < 16 && run[1] - run[2] >= 4) run.splice(0, 2);
-      tops[index[n]] = run[0] ?? tops[index[n]];
     }
+    if (hasCeiling && layer === null && runs) this.dropAllHanging(index, tops, runs);
   }
 }

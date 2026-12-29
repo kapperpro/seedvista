@@ -3,14 +3,28 @@ import { Sidebar, type Settings } from './components/Sidebar.tsx';
 import { TerrainView, type ViewMode } from './components/TerrainView.tsx';
 import { loadScenery, type Scenery } from './assets/world.ts';
 import { mergeRegistries, type PackFile } from './worldgen/datapack.ts';
+import { IS_WEBSITE } from './target.ts';
+import type { StructureInput } from './structures/StructureStore.ts';
+import type { StructureInfo } from './structures/types.ts';
 import { useEngine, type EngineRequest } from './useEngine.ts';
 import { listDimensions, resolveDimension } from './worldgen/dimension.ts';
 import { parseSeed } from './worldgen/seed.ts';
+import { loadStructures, type StructureData } from './worldgen/structureData.ts';
 import type { DimensionConfig, Registries, World } from './worldgen/types.ts';
 import { loadVanilla } from './worldgen/vanilla.ts';
 import { DEFAULT_VERSION, type VersionChoice, type VersionId } from './worldgen/versions.ts';
 
 const DEFAULT_DIMENSION = 'minecraft:overworld';
+
+/** The structures the user switched off last time. */
+function readHidden(): { all: boolean; groups: Set<string> } {
+  try {
+    const groups = JSON.parse(localStorage.getItem('hiddenStructures') ?? '[]') as unknown;
+    return { all: localStorage.getItem('showStructures') === 'no', groups: new Set(Array.isArray(groups) ? groups.map(String) : []) };
+  } catch {
+    return { all: false, groups: new Set() };
+  }
+}
 
 export function App() {
   const [settings, setSettings] = useState<Settings>({
@@ -35,7 +49,7 @@ export function App() {
   const hasMods = packFiles.some(pack => pack.isMod);
   /** Null to decide by the mods. */
   const [runsMods, setRunsMods] = useState<boolean | null>(null);
-  const isRunningMods = hasMods && (runsMods ?? packFiles.some(pack => pack.needsCode));
+  const isRunningMods = !IS_WEBSITE && hasMods && (runsMods ?? packFiles.some(pack => pack.needsCode));
   const [worldType, setWorldType] = useState<string | null>(null);
   const seed = useMemo(() => parseSeed(settings.seedText), [settings.seedText]);
   const request = useMemo<EngineRequest | null>(
@@ -88,11 +102,11 @@ export function App() {
     if (!registries) return { config: null, configError: null };
     if (isRunningMods) return { config: engine.dimensions?.find(({ id }) => id === dimension) ?? null, configError: null };
     try {
-      return { config: resolveDimension(registries, dimension, vanilla!), configError: null };
+      return { config: resolveDimension(registries, dimension, vanilla!, version), configError: null };
     } catch (error) {
       return { config: null, configError: (error as Error).message };
     }
-  }, [registries, dimension, vanilla, isRunningMods, engine.dimensions]);
+  }, [registries, dimension, vanilla, version, isRunningMods, engine.dimensions]);
 
   const [scenery, setScenery] = useState<Scenery | null>(null);
   const [sceneryError, setSceneryError] = useState<string | null>(null);
@@ -112,6 +126,39 @@ export function App() {
       cancelled = true;
     };
   }, [config, registries, packs, version]);
+
+  const [hidden] = useState(readHidden);
+  const [showsStructures, setShowsStructures] = useState(!hidden.all);
+  const [hiddenStructures, setHiddenStructures] = useState<ReadonlySet<string>>(hidden.groups);
+  const [structureData, setStructureData] = useState<{ packs: typeof packs; version: VersionId; data: StructureData } | null>(null);
+  const [structureError, setStructureError] = useState<string | null>(null);
+  const [structureAttempt, setStructureAttempt] = useState(0);
+  const [structureInfo, setStructureInfo] = useState<StructureInfo | null>(null);
+  useEffect(() => localStorage.setItem('showStructures', showsStructures ? 'yes' : 'no'), [showsStructures]);
+  useEffect(() => localStorage.setItem('hiddenStructures', JSON.stringify([...hiddenStructures])), [hiddenStructures]);
+  // The terrain comes first; so nothing is read before there is some, or if structures are off.
+  const needsStructures = showsStructures && !isRunningMods && vanilla !== null;
+  const hasStructures = structureData?.packs === packs && structureData.version === version;
+  useEffect(() => {
+    if (!needsStructures || hasStructures) return undefined;
+    let cancelled = false;
+    setStructureError(null);
+    loadStructures(version, packs).then(
+      data => {
+        if (!cancelled) setStructureData({ packs, version, data });
+      },
+      (error: Error) => {
+        if (!cancelled) setStructureError(error.message);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [needsStructures, hasStructures, version, packs, structureAttempt]);
+  const structures = useMemo<StructureInput | null>(
+    () => (needsStructures && hasStructures && config ? { config, data: structureData.data } : null),
+    [needsStructures, hasStructures, structureData, config],
+  );
 
   const { style, textureSize, layer } = settings;
   // Textures of the previous dimension must not be used while those of the next one load.
@@ -169,6 +216,13 @@ export function App() {
         versionChoice={versionChoice}
         autoVersion={autoVersion}
         onVersionChange={setVersionChoice}
+        showsStructures={showsStructures}
+        onShowStructures={setShowsStructures}
+        structureInfo={structureInfo}
+        structureError={structureError}
+        onRetryStructures={() => setStructureAttempt(n => n + 1)}
+        hiddenStructures={hiddenStructures}
+        onHideStructures={setHiddenStructures}
         status={loadStatus ?? engine.progress}
         error={loadError ?? engine.error ?? configError ?? sceneryError ?? terrainError}
         onRetry={loadError ? () => setAttempt(n => n + 1) : null}
@@ -184,6 +238,9 @@ export function App() {
         jump={jump}
         options={options}
         showStats={settings.showStats}
+        structures={structures}
+        hiddenStructures={hiddenStructures}
+        onStructures={setStructureInfo}
         onError={setTerrainError}
       />
     </div>

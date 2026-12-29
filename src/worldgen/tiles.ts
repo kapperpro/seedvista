@@ -3,11 +3,12 @@ import { CaveCarver } from './carvers.ts';
 import { createGenerator, withoutCaves, type Generator } from './generator.ts';
 import { blockAt, ENGINE_COLUMNS, type EngineColumns } from './engine.ts';
 import { COLUMN_VALUES, type GpuData, type GpuRequest } from './gpu/types.ts';
+import { BlockBits } from './BlockBits.ts';
 import { hash } from './hash.ts';
 import { DELTA_BIOME, deltaFeatures, editRuns, END_REACH, endPillars, endSpans, type Span } from './landmarks.ts';
 import { buildColorTable, themeFor, toLinear, type Theme } from './palette.ts';
 import { VOID } from './SurfaceFinder.ts';
-import { isFrozen, SurfaceRules } from './surfaceRules.ts';
+import { isFrozen, SurfaceRules, UNKNOWN_BIOME } from './surfaceRules.ts';
 import { TREE_CELL, treeBoxes, TreePlanter, type Tree } from './trees.ts';
 import {
   TILE_SAMPLES, type BlockLook, type MapTile, type MeshTile, type QuadData, type Rgb, type TileId, type TileKind, type Tint,
@@ -20,7 +21,7 @@ const MAX_TREE_LEVEL = 1;
 const CANOPY_HEIGHT = 5;
 /** Up to this level caves are carved; farther away they could not be told apart. */
 const MAX_CARVED_LEVEL = 1;
-/** Up to this level caves and overhangs are looked for at all. */
+/** Up to this level caves and overhangs are looked for below the surface. */
 const MAX_CAVE_LEVEL = 1;
 /** Walls deeper below the surface than this throw no shadows. */
 const CAVE_DEPTH = 24;
@@ -156,8 +157,8 @@ export class TileBuilder {
   private readonly world: World;
   // Not there if a Minecraft server generates the terrain.
   private readonly generator!: Generator;
-  /** Generates distant terrain. */
-  private readonly distant!: Generator;
+  /** Generates distant terrain without caves, if the graphics card cannot do it with them. */
+  private readonly simple!: Generator;
   private readonly rules!: SurfaceRules;
   private readonly biomeSampler!: BiomeSampler;
   private readonly planter: TreePlanter;
@@ -190,10 +191,10 @@ export class TileBuilder {
       // deepslate finds functions without caves odd, and says so dozens of times.
       const { warn } = console;
       console.warn = () => {};
-      this.distant = createGenerator(withoutCaves(config), seed);
+      this.simple = createGenerator(withoutCaves(config), seed);
       console.warn = warn;
-      this.generator = createGenerator(config, seed);
       // Last is the one whose functions stay registered.
+      this.generator = createGenerator(config, seed);
       this.rules = new SurfaceRules(config, biomes, ids, this.generator.randomState);
       this.biomeSampler = new BiomeSampler(config.biomeSource, this.generator.randomState);
       this.carver = new CaveCarver(config, biomes, this.biomeSampler, seed);
@@ -237,7 +238,8 @@ export class TileBuilder {
     if (step % w === 0) return [{ kind: 'corners', x0, z0, step, size }, ...columns];
     const cells = (from: number) => Math.floor((from + (size - 1) * step) / w) - Math.floor(from / w) + 1;
     if (cells(x0) !== cells(z0)) return [];
-    return [{ kind: 'corners', x0: Math.floor(x0 / w) * w, z0: Math.floor(z0 / w) * w, step: w, size: cells(x0) + 1 }];
+    const corners: GpuRequest = { kind: 'corners', x0: Math.floor(x0 / w) * w, z0: Math.floor(z0 / w) * w, step: w, size: cells(x0) + 1 };
+    return [{ kind: 'blocks', x0, z0, step, size, instead: corners }];
   }
 
   /** Canopies on maps reach over tile edges, so trees just outside matter too. */
@@ -245,7 +247,7 @@ export class TileBuilder {
     return kind === 'map' && level <= MAX_TREE_LEVEL ? 2 * TREE_CELL : 1;
   }
 
-  /** Whether a tile leaves out caves and overhangs. */
+  /** Whether a tile only knows the surface, and nothing below it. */
   private isDistant({ level, layer }: TileId): boolean {
     return level > MAX_CAVE_LEVEL && layer === null && this.theme.fluid !== null && !this.world.config.hasCeiling;
   }
@@ -485,11 +487,10 @@ export class TileBuilder {
     const size = N + border * 2;
     const isOpen = !this.theme.fluid || config.hasCeiling;
     const isDistant = this.isDistant(id);
-    const { surface: finder } = isDistant ? this.distant : this.generator;
+    const { surface: finder } = isDistant && gpu.isUnavailable ? this.simple : this.generator;
     const at = [x0 - border * step, z0 - border * step, step, size] as const;
 
-    const area = level <= MAX_CARVED_LEVEL ? this.carver.carve(at[0], at[1], step * size) : null;
-    const carved = area && ((x: number, y: number, z: number) => area.has(x, y, z));
+    const carved = level <= MAX_CARVED_LEVEL ? this.carver.carve(...at) : null;
     const biomes = new Uint16Array(size * size);
     const known = new Map<number, number>();
     const setBiome = (index: number, x: number, z: number, top: number, find: (y: number) => number) => {
@@ -512,6 +513,7 @@ export class TileBuilder {
       : null;
 
     const corners = gpu.corners ? { values: gpu.corners } : null;
+    const blocks = gpu.blocks ? new BlockBits(size, config.height, new Uint32Array(gpu.blocks.buffer)) : null;
     let tops: Int16Array;
     let runs: number[][] | undefined;
     const fromAfar = () => {
@@ -530,19 +532,19 @@ export class TileBuilder {
       tops = fromAfar();
       runs = Array.from(tops, top => (top === VOID ? [] : [top, config.minY]));
     } else if (withRuns && layer === null && !isOpen && (level > 0 || !hasCaves)) {
-      tops = finder.sample(...at, { carved, onColumn, corners });
+      tops = finder.sample(...at, { carved, onColumn, corners, blocks });
       runs = Array.from(tops, top => (top === VOID ? [] : [top, config.minY]));
     } else if (withRuns) {
       // Caves matter nearby, overhangs everywhere; worlds without bottom or with a roof are all overhangs.
       const maxDepth = isOpen || level === 0 ? Infinity : level === 1 ? 64 : level === 2 ? 32 : 16;
-      ({ tops, runs } = finder.sampleRuns(...at, { layer, carved, onColumn, corners, stepY: step, maxDepth }));
+      ({ tops, runs } = finder.sampleRuns(...at, { layer, carved, onColumn, corners, blocks, stepY: step, maxDepth }));
     } else if (isDistant) tops = fromAfar();
-    else tops = finder.sample(...at, { layer, carved, onColumn, corners });
+    else tops = finder.sample(...at, { layer, carved, onColumn, corners, blocks });
     let surface = tops;
     if (layer !== null) {
       // Under a roof, everything counts as underground.
       surface = config.hasCeiling ? new Int16Array(size * size).fill(config.minY + config.height)
-        : columns ? fromAfar() : finder.sample(...at, { carved, corners });
+        : columns ? fromAfar() : finder.sample(...at, { carved, corners, blocks });
     }
 
     if (!isShared) {
@@ -782,14 +784,19 @@ export class TileBuilder {
       return this.engineBlocks[blockAt(grid.engine.strata[at][run], depth)];
     }
     const { position } = this.rules;
-    position.x = x0 + ((at % size) - border) * step;
+    const x = x0 + ((at % size) - border) * step;
+    position.x = x;
     position.y = y;
     position.z = z0 + (Math.floor(at / size) - border) * step;
-    const cube = ((position.z >> 2) - (z0 >> 2) + 4096) * 2 ** 34 + ((position.x >> 2) - (x0 >> 2) + 4096) * 2 ** 17 + ((y - this.world.config.minY) >> 2);
+    const { z } = position;
+    const cube = ((z >> 2) - (z0 >> 2) + 4096) * 2 ** 34 + ((position.x >> 2) - (x0 >> 2) + 4096) * 2 ** 17 + ((y - this.world.config.minY) >> 2);
     // From afar, biomes of caves do not matter.
-    let biome: number | undefined = step > 2 ? grid.biomes[at] : grid.caveBiomes.get(cube);
-    if (biome === undefined) grid.caveBiomes.set(cube, (biome = this.biomeSampler.at(position.x, y, position.z)));
-    position.biome = biome;
+    position.biome = step > 2 ? grid.biomes[at] : grid.caveBiomes.get(cube) ?? UNKNOWN_BIOME;
+    this.rules.findBiome = () => {
+      const biome = this.biomeSampler.at(x, y, z);
+      grid.caveBiomes.set(cube, biome);
+      return biome;
+    };
     position.depth = depth;
     position.waterY = -Infinity;
     position.preliminaryY = grid.preliminary(position.x, position.z);

@@ -1,4 +1,5 @@
 /** Digs the caves and ravines that Minecraft carves out of finished terrain. */
+import { BlockBits } from './BlockBits.ts';
 import type { BiomeSampler } from './biomes.ts';
 import { JavaRandom } from './javaRandom.ts';
 import {
@@ -12,52 +13,55 @@ const MAX_LENGTH = (4 * 2 - 1) * 16;
 /** Decides which blocks stay; gets offsets from the centre, scaled to a unit sphere, and Y. */
 type Skip = (dx: number, dy: number, dz: number, y: number) => boolean;
 
-/** Which blocks of a square area were carved out, one bit each. */
+/** Which blocks of a square of columns, `step` blocks apart, were carved out. */
 export class CarvedArea {
   private readonly x0: number;
   private readonly z0: number;
+  private readonly step: number;
+  /** Columns per side. */
   private readonly size: number;
   private readonly minY: number;
   private readonly height: number;
-  private readonly bits: Uint8Array;
+  readonly bits: BlockBits;
 
-  constructor(x0: number, z0: number, size: number, minY: number, height: number) {
+  constructor(x0: number, z0: number, step: number, size: number, minY: number, height: number) {
     this.x0 = x0;
     this.z0 = z0;
+    this.step = step;
     this.size = size;
     this.minY = minY;
     this.height = height;
-    this.bits = new Uint8Array(Math.ceil((size * size * height) / 8));
+    this.bits = new BlockBits(size, height);
   }
 
   has(x: number, y: number, z: number): boolean {
-    const i = x - this.x0;
-    const j = z - this.z0;
+    const i = (x - this.x0) / this.step;
+    const j = (z - this.z0) / this.step;
     const k = y - this.minY;
     if (i < 0 || j < 0 || k < 0 || i >= this.size || j >= this.size || k >= this.height) return false;
-    const at = (j * this.size + i) * this.height + k;
-    return ((this.bits[at >> 3] >> (at & 7)) & 1) === 1;
+    return ((this.bits.words[this.bits.start(i, j) + (k >> 5)] >> (k & 31)) & 1) === 1;
   }
 
   dig(x: number, y: number, z: number, radius: number, radiusY: number, skip: Skip) {
-    const { x0, z0, size, minY, height, bits } = this;
-    const fromX = Math.max(x0, Math.floor(x - radius) - 1);
-    const toX = Math.min(x0 + size - 1, Math.floor(x + radius));
-    const fromZ = Math.max(z0, Math.floor(z - radius) - 1);
-    const toZ = Math.min(z0 + size - 1, Math.floor(z + radius));
-    if (fromX > toX || fromZ > toZ) return;
+    const { x0, z0, step, size, minY, height, bits } = this;
+    const { words } = bits;
+    const fromI = Math.max(0, Math.ceil((Math.floor(x - radius) - 1 - x0) / step));
+    const toI = Math.min(size - 1, Math.floor((Math.floor(x + radius) - x0) / step));
+    const fromJ = Math.max(0, Math.ceil((Math.floor(z - radius) - 1 - z0) / step));
+    const toJ = Math.min(size - 1, Math.floor((Math.floor(z + radius) - z0) / step));
+    if (fromI > toI || fromJ > toJ) return;
     const fromY = Math.max(Math.floor(y - radiusY) - 1, minY + 1);
     const toY = Math.min(Math.floor(y + radiusY) + 1, minY + height - 8);
-    for (let bx = fromX; bx <= toX; bx += 1) {
-      const dx = (bx + 0.5 - x) / radius;
-      for (let bz = fromZ; bz <= toZ; bz += 1) {
-        const dz = (bz + 0.5 - z) / radius;
+    for (let i = fromI; i <= toI; i += 1) {
+      const dx = (x0 + i * step + 0.5 - x) / radius;
+      for (let j = fromJ; j <= toJ; j += 1) {
+        const dz = (z0 + j * step + 0.5 - z) / radius;
         if (dx * dx + dz * dz >= 1) continue;
-        const column = ((bz - z0) * size + bx - x0) * height - minY;
+        const column = bits.start(i, j);
         for (let by = toY; by > fromY; by -= 1) {
           if (skip(dx, (by - 0.5 - y) / radiusY, dz, by)) continue;
-          const at = column + by;
-          bits[at >> 3] |= 1 << (at & 7);
+          const k = by - minY;
+          words[column + (k >> 5)] |= 1 << (k & 31);
         }
       }
     }
@@ -65,9 +69,25 @@ export class CarvedArea {
 
   /** Whether something reaching `reach` blocks from a position could touch the area. */
   isNear(x: number, z: number, reach: number): boolean {
-    return x + reach >= this.x0 && x - reach <= this.x0 + this.size
-      && z + reach >= this.z0 && z - reach <= this.z0 + this.size;
+    const width = this.size * this.step;
+    return x + reach >= this.x0 && x - reach <= this.x0 + width
+      && z + reach >= this.z0 && z - reach <= this.z0 + width;
   }
+}
+
+/** The carvers of a biome: a list, a single one, or up to 1.21.1 either of them under "air". */
+export function carversOf(json: Json | undefined): Json[] {
+  if (json === undefined || json === null) return [];
+  if (typeof json === 'string' || Array.isArray(json)) return [json].flat() as Json[];
+  const carver = asObject(json);
+  return carver.type === undefined ? carversOf(carver.air) : [carver];
+}
+
+/** The settings of a carver. Since 26.3 they are not under "config" any more, and say what was the same for all before. */
+export function carverConfig(json: Json): JsonObject {
+  const carver = asObject(json);
+  if (carver.config !== undefined) return asObject(carver.config);
+  return { ...carver, yScale: carver.room_vertical_radius_multiplier ?? asObject(carver.shape).y_scale };
 }
 
 type Sample = (random: JavaRandom) => number;
@@ -98,6 +118,19 @@ function floatProvider(json: Json): Sample {
   }
 }
 
+function intProvider(json: Json): Sample {
+  if (typeof json === 'number') return () => json;
+  const provider = asObject(json);
+  const min = Number(provider.min_inclusive ?? provider.value ?? 0);
+  const span = Number(provider.max_inclusive ?? min) - min + 1;
+  switch (withoutNamespace(provider.type)) {
+    case 'uniform': return random => min + random.nextInt(span);
+    case 'biased_to_bottom': return random => min + random.nextInt(random.nextInt(span) + 1);
+    case 'very_biased_to_bottom': return random => min + random.nextInt(random.nextInt(random.nextInt(span) + 1) + 1);
+    default: return () => min;
+  }
+}
+
 class CarverCompiler {
   private readonly config: DimensionConfig;
 
@@ -106,8 +139,8 @@ class CarverCompiler {
   }
 
   compile(json: Json): Carver | null {
-    const { type, config: rawConfig } = asObject(json);
-    const config = asObject(rawConfig);
+    const { type } = asObject(json);
+    const config = carverConfig(json);
     const probability = Number(config.probability ?? 0);
     if (!(probability > 0)) return null;
     switch (withoutNamespace(type)) {
@@ -138,20 +171,24 @@ class CarverCompiler {
   }
 
   private cave(config: JsonObject, isNether: boolean): Carve {
-    const bound = isNether ? 10 : 15;
+    const count = intProvider(config.count ?? { type: 'very_biased_to_bottom', min_inclusive: 0, max_inclusive: isNether ? 9 : 14 });
+    const thicknessOf = floatProvider(config.thickness ?? { type: 'trapezoid', min: 0, max: isNether ? 6 : 3, plateau: isNether ? 2 : 1 });
+    const isSometimesThick = config.thickness === undefined ? !isNether : config.weird_thickness_bias === true;
+    const startTall = floatProvider(config.start_vertical_radius_multiplier ?? (isNether ? 5 : 1));
     const startY = this.heightProvider(config.y);
     const wide = floatProvider(config.horizontal_radius_multiplier);
     const tall = floatProvider(config.vertical_radius_multiplier);
     const floor = floatProvider(config.floor_level);
     const roomScale = floatProvider(config.yScale);
     return (random, blockX, blockZ, area) => {
-      const caves = random.nextInt(random.nextInt(random.nextInt(bound) + 1) + 1);
+      const caves = count(random);
       for (let n = 0; n < caves; n += 1) {
         const x = blockX + random.nextInt(16);
         const y = startY(random);
         const z = blockZ + random.nextInt(16);
         const radiusFactor = wide(random);
         const heightFactor = tall(random);
+        const startFactor = startTall(random);
         const floorLevel = floor(random);
         const skip: Skip = (dx, dy, dz) => dy <= floorLevel || dx * dx + dy * dy + dz * dz >= 1;
         let tunnels = 1;
@@ -164,12 +201,11 @@ class CarverCompiler {
         for (let t = 0; t < tunnels; t += 1) {
           const yaw = random.nextFloat() * Math.PI * 2;
           const pitch = (random.nextFloat() - 0.5) / 4;
-          let thickness = random.nextFloat() * 2 + random.nextFloat();
-          if (isNether) thickness *= 2;
-          else if (random.nextInt(10) === 0) thickness *= random.nextFloat() * random.nextFloat() * 3 + 1;
+          let thickness = thicknessOf(random);
+          if (isSometimesThick && random.nextInt(10) === 0) thickness *= random.nextFloat() * random.nextFloat() * 3 + 1;
           const length = MAX_LENGTH - random.nextInt(MAX_LENGTH / 4);
           this.tunnel(
-            random.fork(), x, y, z, radiusFactor, heightFactor, thickness, yaw, pitch, 0, length, isNether ? 5 : 1, area, skip,
+            random.fork(), x, y, z, radiusFactor, heightFactor, thickness, yaw, pitch, 0, length, startFactor, area, skip,
           );
         }
       }
@@ -308,13 +344,13 @@ export class CaveCarver {
     return biome;
   }
 
-  /** What is carved out of a square area, or null if nothing can be. */
-  carve(x0: number, z0: number, size: number): CarvedArea | null {
+  /** What is carved out of `size` × `size` columns, `step` blocks apart, or null if nothing can be. */
+  carve(x0: number, z0: number, step: number, size: number): CarvedArea | null {
     if (this.maxCount === 0) return null;
     const { config, random } = this;
-    const area = new CarvedArea(x0, z0, size, config.minY, config.height);
-    const lastX = ((x0 + size - 1) >> 4) + RANGE;
-    const lastZ = ((z0 + size - 1) >> 4) + RANGE;
+    const area = new CarvedArea(x0, z0, step, size, config.minY, config.height);
+    const lastX = ((x0 + size * step - 1) >> 4) + RANGE;
+    const lastZ = ((z0 + size * step - 1) >> 4) + RANGE;
     for (let cx = (x0 >> 4) - RANGE; cx <= lastX; cx += 1) {
       for (let cz = (z0 >> 4) - RANGE; cz <= lastZ; cz += 1) {
         const carvers = this.carvers[this.biomeOf(cx, cz)];

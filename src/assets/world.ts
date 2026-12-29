@@ -1,9 +1,10 @@
 import { listBiomes } from '../worldgen/biomes.ts';
+import { carversOf } from '../worldgen/carvers.ts';
 import type { Datapack } from '../worldgen/datapack.ts';
 import { forestOf } from '../worldgen/forests.ts';
 import { DELTA_BIOME, DELTA_BLOCKS, END_BLOCKS } from '../worldgen/landmarks.ts';
 import { listSurfaceBlocks } from '../worldgen/surfaceRules.ts';
-import { asObject, type Biome, type BlockLook, type DimensionConfig, type Json, type Registries, type Rgb } from '../worldgen/types.ts';
+import { asObject, type Biome, type BlockLook, type DimensionConfig, type Registries, type Rgb } from '../worldgen/types.ts';
 import type { VersionId } from '../worldgen/versions.ts';
 import { Assets, splitId } from './assets.ts';
 import { loadBlocks, type TextureLayer } from './blocks.ts';
@@ -65,8 +66,7 @@ function describeBiome(
     // Up to 1.19.2 this was "rain", "snow" or "none".
     precipitation: json.has_precipitation !== false && json.precipitation !== 'none',
     forest: forestOf(json, registries),
-    // Up to 1.21.1 under "air".
-    carvers: (Array.isArray(json.carvers) ? json.carvers : [asObject(json.carvers).air ?? []].flat()) as Json[],
+    carvers: carversOf(json.carvers),
   };
 }
 

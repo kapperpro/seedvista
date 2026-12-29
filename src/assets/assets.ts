@@ -1,46 +1,18 @@
 /** Reads images and JSON from resource packs, falling back to Minecraft's own assets. */
+import { minecraftJar } from '../mojang/minecraft.ts';
 import type { Datapack } from '../worldgen/datapack.ts';
 import type { Json } from '../worldgen/types.ts';
 import type { VersionId } from '../worldgen/versions.ts';
 
-// jsDelivr refuses many files of this repository for its size, so it only comes second.
-const MIRRORS = (version: VersionId) => [
-  `https://raw.githubusercontent.com/misode/mcmeta/${version}-assets`,
-  `https://cdn.jsdelivr.net/gh/misode/mcmeta@${version}-assets`,
-];
-/** These files never change, so downloaded ones are kept between visits. */
-const CACHE_NAME = 'minecraft-assets';
-
 const vanillaCache = new Map<string, Promise<Blob | null>>();
 
 /** Resolves to null if the file does not exist. */
-async function download(version: VersionId, path: string): Promise<Blob | null> {
-  const mirrors = MIRRORS(version);
-  // Not available on insecure pages.
-  const cache = 'caches' in globalThis ? await caches.open(CACHE_NAME).catch(() => null) : null;
-  const stored = await cache?.match(`${mirrors[0]}/${path}`);
-  if (stored) return stored.blob();
-  for (const [index, base] of mirrors.entries()) {
-    try {
-      const response = await fetch(`${base}/${path}`);
-      if (response.ok) {
-        await cache?.put(`${mirrors[0]}/${path}`, response.clone()).catch(() => {});
-        return await response.blob();
-      }
-      if (response.status === 404) return null;
-    } catch (error) {
-      if (index === mirrors.length - 1) throw error;
-    }
-  }
-  throw new Error(`Could not download ${path}`);
-}
-
 function fetchVanilla(version: VersionId, path: string): Promise<Blob | null> {
   if (!path.startsWith('assets/minecraft/')) return Promise.resolve(null);
   const key = `${version}/${path}`;
   let blob = vanillaCache.get(key);
   if (!blob) {
-    blob = download(version, path).catch(() => {
+    blob = minecraftJar(version).read(path).then(bytes => bytes && new Blob([bytes])).catch(() => {
       vanillaCache.delete(key); // offline: try again next time
       return null;
     });

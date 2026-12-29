@@ -1,9 +1,11 @@
-/** Finished tiles that the program keeps in a folder, see engine/cache.mjs. */
+/** Finished tiles, kept by the program in a folder (see engine/cache.mjs) or on the website by the browser. */
+import { IS_WEBSITE } from '../target.ts';
+import * as browserCache from './browserCache.ts';
 import type { TileJob, TileResult, World } from './types.ts';
 
 const HEADERS = { 'X-Seed-Viewer': '1' };
 /** Changes whenever tiles come out differently. */
-const FORMAT = 1;
+const FORMAT = 4;
 
 /** Names a world by everything its tiles depend on. Null if that is not known. */
 async function keyOf(world: World, seed: bigint): Promise<string | null> {
@@ -18,6 +20,7 @@ async function keyOf(world: World, seed: bigint): Promise<string | null> {
 export async function openCache(world: World, seed: bigint): Promise<{ key: string; names: Set<string> } | null> {
   const key = await keyOf(world, seed);
   if (!key) return null;
+  if (IS_WEBSITE) return { key, names: new Set(await browserCache.openWorld(key)) };
   const response = await fetch(`/engine/cache/${key}`, { headers: HEADERS });
   if (!response.ok || !response.headers.get('Content-Type')?.includes('json')) return null;
   return { key, names: new Set((await response.json()) as string[]) };
@@ -73,6 +76,10 @@ function unpack(buffer: ArrayBuffer): object {
 
 export async function loadTile(key: string, job: TileJob): Promise<TileResult['tile'] | null> {
   try {
+    if (IS_WEBSITE) {
+      const data = await browserCache.read(key, cacheName(job));
+      return data && (unpack(data) as TileResult['tile']);
+    }
     const response = await fetch(`/engine/cache/${key}/${cacheName(job)}`, { headers: HEADERS });
     return response.status === 200 ? (unpack(await response.arrayBuffer()) as TileResult['tile']) : null;
   } catch {
@@ -87,7 +94,11 @@ export function storeTile(key: string, job: TileJob, tile: TileResult['tile']) {
   // Rather than falling behind, some are left out.
   if (storing >= 24) return;
   storing += 1;
-  fetch(`/engine/cache/${key}/${cacheName(job)}`, { method: 'POST', body: pack(tile), headers: HEADERS, priority: 'low' })
+  const body = pack(tile);
+  const stored: Promise<unknown> = IS_WEBSITE
+    ? browserCache.write(key, cacheName(job), body)
+    : fetch(`/engine/cache/${key}/${cacheName(job)}`, { method: 'POST', body, headers: HEADERS, priority: 'low' });
+  stored
     .catch(() => {})
     .finally(() => { storing -= 1; });
 }

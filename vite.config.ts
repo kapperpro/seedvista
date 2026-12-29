@@ -3,11 +3,21 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { engine } from './engine/engine.mjs';
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), engine()],
-  // Not Vite's default 5173, which other local projects tend to occupy.
-  server: { port: 5180, watch: { ignored: ['**/engine/**'] } },
-  preview: { port: 5180 },
-  worker: { format: 'es' },
-  build: { chunkSizeWarningLimit: 1200 },
+/** "--mode web" makes a website that needs no program behind it, see src/target.ts. */
+export default defineConfig(({ mode }) => {
+  const isWebsite = mode === 'web';
+  return {
+    plugins: [react(), tailwindcss(), !isWebsite && engine()],
+    // Works in any folder of a web server.
+    base: isWebsite ? './' : '/',
+    // Not Vite's default 5173, which other local projects tend to occupy.
+    server: { port: 5180, watch: { ignored: ['**/engine/**'] } },
+    preview: { port: 5180 },
+    worker: { format: 'es' },
+    build: {
+      chunkSizeWarningLimit: 1200,
+      // The licenses of the libraries have to come along with them.
+      ...(isWebsite && { outDir: 'dist-web', license: { fileName: 'licenses.md' } }),
+    },
+  };
 });
