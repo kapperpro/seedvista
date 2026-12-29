@@ -44,6 +44,9 @@ const SHADOW_INTERVAL = 400;
 /** Frames should not take longer than this, which is more than 30 a second. */
 const SLOW_FRAME = 27;
 const FAST_FRAME = 12;
+/** Icons in 3D are smaller than on the map and let the terrain shine through. */
+const ICON_SIZE_3D = ICON_SIZE * 0.87;
+const ICON_OPACITY = 0.75;
 /** How far above the ground the icons of structures float, in blocks. */
 const ICON_HEIGHT = 14;
 /** Seen from the side, structures crowd together, so they are only shown this many times as far as they are apart. */
@@ -363,7 +366,7 @@ export class View3D implements TerrainViewer {
       const map = new THREE.CanvasTexture(canvas);
       map.colorSpace = THREE.SRGBColorSpace;
       // Structures below the ground are to be seen as well.
-      material = new THREE.SpriteMaterial({ map, sizeAttenuation: false, depthTest: false, depthWrite: false, fog: false });
+      material = new THREE.SpriteMaterial({ map, opacity: ICON_OPACITY, sizeAttenuation: false, depthTest: false, depthWrite: false, fog: false });
       this.iconMaterials.set(canvas, material);
     }
     return material;
@@ -380,7 +383,7 @@ export class View3D implements TerrainViewer {
         sprite.position.y = (Number.isNaN(ground) ? marker.y : Math.max(ground, this.fluidY)) + ICON_HEIGHT;
       }
     }
-    const size = (ICON_SIZE * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.container.clientHeight);
+    const size = (ICON_SIZE_3D * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.container.clientHeight);
     for (const icon of this.shownIcons) icon.sprite.scale.setScalar(icon === this.icon ? size * 1.4 : size);
   }
 
@@ -403,7 +406,7 @@ export class View3D implements TerrainViewer {
       if (distance >= nearest) continue;
       place.project(this.camera);
       if (Math.abs(place.z) > 1) continue;
-      if (Math.abs(place.x - this.pointer.x) * clientWidth > ICON_SIZE || Math.abs(place.y - this.pointer.y) * clientHeight > ICON_SIZE) continue;
+      if (Math.abs(place.x - this.pointer.x) * clientWidth > ICON_SIZE_3D || Math.abs(place.y - this.pointer.y) * clientHeight > ICON_SIZE_3D) continue;
       best = icon;
       nearest = distance;
     }
