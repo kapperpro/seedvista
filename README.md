@@ -1,57 +1,69 @@
 # SeedVista
 
-Explore the terrain of any Minecraft seed in 3D and 2D, without starting the game.
+**See the terrain of any Minecraft seed in 3D and 2D, without starting the game.**
 
-SeedVista is a Windows app for Minecraft Java Edition **1.21.1**, **26.2**, **26.3** and **26.4.1**. It supports datapacks and Fabric mods that change the terrain. The same code also builds a [web version](#web-version) that runs entirely in the browser.
+![SeedVista showing a desert with rivers in 3D, with icons for structures](docs/seedvista.webp)
+
+SeedVista works with Minecraft Java Edition **1.21.1**, **26.2**, **26.3** and **26.4.1**. It is a Windows app, and the same code also builds a [web version](#web-version) that runs in the browser.
 
 > Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
 
 ## Features
 
 - **3D view:** fly through the world like a spectator, with trees, caves and real block textures
-- **2D map:** zoom out to see whole continents
-- **All dimensions:** Overworld, Nether and End, plus dimensions added by datapacks
-- **Structures:** villages, strongholds, mansions and others as icons at their place, with a filter
-- **Datapacks and Fabric mods:** drop in a `.zip` or `.jar` file
-- **Warnings:** tells you where the terrain differs from the game, for example because a mod needs its own code
-- **Fast:** vanilla terrain is calculated mostly on the graphics card
+- **2D map:** zoom out until you see whole continents
+- **Structures:** villages, strongholds, mansions and more as icons at their place, with a filter and [your own pictures](#your-own-structure-icons) if you like
+- **All dimensions:** Overworld, Nether, End and those added by datapacks
+- **Datapacks and Fabric mods:** drop in a `.zip` or `.jar` file and the world changes with it
 - **Layers:** cut the world open at any height to look inside
 - **Biomes:** point at the ground to see the biome and coordinates
-- **FPS display:** shows frame rate and CPU, GPU and memory usage
+- **Warnings:** SeedVista tells you where the terrain differs from the game
 
-## Download
+## Install
 
-Get the installer from the [Releases](https://github.com/kapperpro/seedvista/releases) page and run it. No administrator rights are needed.
+1. Download the installer from the [Releases](https://github.com/kapperpro/seedvista/releases) page.
+2. Run it. No administrator rights are needed.
+3. If Windows warns about an unknown publisher, choose **More info**, then **Run anyway**. The installer is not signed.
 
-Windows may warn about an unknown publisher because the installer is not signed. Choose **More info**, then **Run anyway**.
+> The installer v0.0.1-alpha.1 is older than this description. It supports only 1.21.1 and 26.2 and does not show structures. For everything described here, [build from source](#build-from-source).
 
-### Requirements
+### What you need
 
-- 64-bit Windows 10 or 11
-- An internet connection to load Minecraft's world generation data and textures from Mojang
-- A graphics card with WebGPU support is recommended
-- **Only for mods that generate terrain with their own code, such as Big Globe:** Java 21 for Minecraft 1.21.1, or Java 25 for 26.2. Such mods do not run in 26.3 and 26.4.1 yet. The first time, the app asks you to accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) and downloads a Minecraft server.
+- Windows 10 or 11, 64-bit
+- An internet connection, to load world generation data and textures from Mojang
+- Recommended: a graphics card with WebGPU support
+
+### Mods with their own terrain code
+
+Mods such as Big Globe calculate terrain with their own program code. SeedVista runs them in a hidden Minecraft server on your computer. This works in the Windows app with Fabric mods, and needs:
+
+| Minecraft | Java |
+|---|---|
+| 1.21.1 | 21 |
+| 26.2 | 25 |
+
+The first time, the app asks you to accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) and downloads the server.
 
 ## Controls
 
-| Input | Action |
-|---|---|
-| Left mouse button + drag | Look around (3D), move the map (2D) |
-| Right mouse button + drag | Move (3D) |
-| Mouse wheel | Fly to the pointer (3D), zoom (2D) |
-| `W` `A` `S` `D` | Move |
-| `Space` / `Shift` | Up / down (3D) |
-| `F3` | Show or hide the FPS display |
-| `F11` | Full screen |
+| Input | 3D view | 2D map |
+|---|---|---|
+| Left mouse button + drag | Look around | Move |
+| Right mouse button + drag | Move | |
+| Mouse wheel | Fly to the pointer | Zoom |
+| `W` `A` `S` `D` | Move | Move |
+| `Space` / `Shift` | Up / down | |
+| `F3` | Show or hide the FPS display | Show or hide the FPS display |
+| `F11` | Full screen | Full screen |
 
-## Limitations
+## What differs from the game
 
-- Only Minecraft 1.21.1, 26.2, 26.3 and 26.4.1 are supported
-- Mods that generate terrain with their own code run only in the Windows app, only for Fabric, and only in 1.21.1 and 26.2
-- Structures are icons, not buildings. Very few of them can be wrong or missing
-- Water and lava below ground (aquifers) are missing, which also changes some shores and sea floors
-- Far terrain is rougher than near terrain
-- Single trees and details of basalt deltas are placed differently than in the game
+- Structures are icons, not buildings. Very few of them can be wrong or missing.
+- Water and lava below ground (aquifers) are missing, which also changes some shores and sea floors.
+- Ore veins are not shown.
+- Trees and details of basalt deltas are in other places.
+- Far terrain is rougher than near terrain.
+- Forge and NeoForge mods with their own terrain code do not run.
 
 ## Build from source
 
@@ -63,13 +75,15 @@ npx install-electron
 npm run app
 ```
 
-To build the installer, also install [Inno Setup 6](https://jrsoftware.org/isdl.php):
+For the installer, also install [Inno Setup 6](https://jrsoftware.org/isdl.php). The result is in `installer/output`.
 
 ```sh
 npm run installer
 ```
 
-The installer is saved to `installer/output`.
+### Your own structure icons
+
+Put a `.png` or `.webp` file into the folder [`structure-icons`](structure-icons), name it after the structure, for example `village.png`, and build again. The [list of names](structure-icons/README.md) is in that folder.
 
 ### Web version
 
@@ -77,15 +91,22 @@ The installer is saved to `installer/output`.
 npm run build:web
 ```
 
-This saves a website to `dist-web` that any web server can host. The website around it is on the branch [`web-version`](https://github.com/kapperpro/seedvista/tree/web-version). Everything is calculated in the browser: datapacks and mods you add are not uploaded, and finished terrain is kept in the browser's storage. It cannot run mods that need their own code. Without WebGPU, terrain is calculated on the processor, which is slower.
+This makes a website in `dist-web` that any web server can host. On the branch [`web-version`](https://github.com/kapperpro/seedvista/tree/web-version), `npm run build:site` also builds the pages around it.
 
-### Compare with Minecraft
+- Everything is calculated in the browser. Datapacks and mods you add are not uploaded.
+- Mods with their own terrain code do not run.
+- Without WebGPU, the processor calculates the terrain, which is slower.
 
-`tools/compare` checks heights, biomes and structures against worlds of a real Minecraft server, and `node tools/check-warnings.mjs` checks the warnings.
+### Tests
+
+- `tools/compare` compares heights, biomes and structures with worlds of a real Minecraft server.
+- `node tools/check-warnings.mjs` checks the warnings.
 
 ## Built with
 
-[Electron](https://www.electronjs.org), [React](https://react.dev), [Three.js](https://threejs.org), [deepslate](https://github.com/misode/deepslate) and [Vite](https://vite.dev). World generation data, biome layouts and textures are not part of this project. The app loads them directly from Mojang's servers.
+[Electron](https://www.electronjs.org), [React](https://react.dev), [Three.js](https://threejs.org), [deepslate](https://github.com/misode/deepslate) and [Vite](https://vite.dev).
+
+This project contains no world generation data, biome layouts or textures from Minecraft. SeedVista loads them directly from Mojang's servers.
 
 ## License
 
