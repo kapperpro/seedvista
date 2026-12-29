@@ -2,7 +2,7 @@
 
 Explore the terrain of any Minecraft seed in 3D and 2D, without starting the game.
 
-SeedVista is a Windows app for Minecraft Java Edition **1.21.1** and **26.2**. It supports datapacks and Fabric mods that change the terrain.
+SeedVista is a Windows app for Minecraft Java Edition **1.21.1**, **26.2**, **26.3** and **26.4.1**. It supports datapacks and Fabric mods that change the terrain. The same code also builds a [web version](#web-version) that runs entirely in the browser.
 
 > Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
 
@@ -11,7 +11,9 @@ SeedVista is a Windows app for Minecraft Java Edition **1.21.1** and **26.2**. I
 - **3D view:** fly through the world like a spectator, with trees, caves and real block textures
 - **2D map:** zoom out to see whole continents
 - **All dimensions:** Overworld, Nether and End, plus dimensions added by datapacks
+- **Structures:** villages, strongholds, mansions and others as icons at their place, with a filter
 - **Datapacks and Fabric mods:** drop in a `.zip` or `.jar` file
+- **Warnings:** tells you where the terrain differs from the game, for example because a mod needs its own code
 - **Fast:** vanilla terrain is calculated mostly on the graphics card
 - **Layers:** cut the world open at any height to look inside
 - **Biomes:** point at the ground to see the biome and coordinates
@@ -26,9 +28,9 @@ Windows may warn about an unknown publisher because the installer is not signed.
 ### Requirements
 
 - 64-bit Windows 10 or 11
-- An internet connection to load Minecraft's world generation data and textures
+- An internet connection to load Minecraft's world generation data and textures from Mojang
 - A graphics card with WebGPU support is recommended
-- **Only for mods that generate terrain with their own code, such as Big Globe:** Java 21 for Minecraft 1.21.1, or Java 25 for 26.2. The first time, the app asks you to accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) and downloads a Minecraft server.
+- **Only for mods that generate terrain with their own code, such as Big Globe:** Java 21 for Minecraft 1.21.1, or Java 25 for 26.2. Such mods do not run in 26.3 and 26.4.1 yet. The first time, the app asks you to accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) and downloads a Minecraft server.
 
 ## Controls
 
@@ -44,9 +46,11 @@ Windows may warn about an unknown publisher because the installer is not signed.
 
 ## Limitations
 
-- Only Minecraft 1.21.1 and 26.2 are supported
-- Only Fabric mods can be run, not Forge or NeoForge mods
-- Structures such as villages are not shown
+- Only Minecraft 1.21.1, 26.2, 26.3 and 26.4.1 are supported
+- Mods that generate terrain with their own code run only in the Windows app, only for Fabric, and only in 1.21.1 and 26.2
+- Structures are icons, not buildings. Very few of them can be wrong or missing
+- Water and lava below ground (aquifers) are missing, which also changes some shores and sea floors
+- Far terrain is rougher than near terrain
 - Single trees and details of basalt deltas are placed differently than in the game
 
 ## Build from source
@@ -67,9 +71,21 @@ npm run installer
 
 The installer is saved to `installer/output`.
 
+### Web version
+
+```sh
+npm run build:web
+```
+
+This saves a website to `dist-web` that any web server can host. Everything is calculated in the browser: datapacks and mods you add are not uploaded, and finished terrain is kept in the browser's storage. It cannot run mods that need their own code. Without WebGPU, terrain is calculated on the processor, which is slower.
+
+### Compare with Minecraft
+
+`tools/compare` checks heights, biomes and structures against worlds of a real Minecraft server, and `node tools/check-warnings.mjs` checks the warnings.
+
 ## Built with
 
-[Electron](https://www.electronjs.org), [React](https://react.dev), [Three.js](https://threejs.org), [deepslate](https://github.com/misode/deepslate) and [Vite](https://vite.dev). World generation data and textures are loaded from [misode/mcmeta](https://github.com/misode/mcmeta).
+[Electron](https://www.electronjs.org), [React](https://react.dev), [Three.js](https://threejs.org), [deepslate](https://github.com/misode/deepslate) and [Vite](https://vite.dev). World generation data, biome layouts and textures are not part of this project. The app loads them directly from Mojang's servers.
 
 ## License
 
