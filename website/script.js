@@ -14,6 +14,6 @@ range.addEventListener('input', () => {
   label.textContent = widths[step];
 });
 
-// So that the slider never shows an empty picture.
-range.addEventListener('pointerenter', () => images.forEach(image => { image.loading = 'eager'; }), { once: true });
-range.addEventListener('focus', () => images.forEach(image => { image.loading = 'eager'; }), { once: true });
+// The other pictures are only loaded by those who use the slider.
+const load = () => images.forEach(image => { if (image.dataset.src && !image.src) image.src = image.dataset.src; });
+for (const event of ['pointerenter', 'focus', 'input']) range.addEventListener(event, load, { once: true });

@@ -1,4 +1,4 @@
-/** The Terrain Seed Viewer as a program of its own. */
+/** SeedVista as a program of its own. */
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -14,6 +14,7 @@ const TYPES = {
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm',
 };
 
+// The folder keeps the first name of the program, for those who have it already.
 // All of it may be deleted at any time, so it belongs neither to documents nor to what Windows copies between computers.
 const data = process.env.SEED_VIEWER_DATA ??= path.join(process.env.LOCALAPPDATA ?? app.getPath('appData'), 'Terrain Seed Viewer');
 fs.mkdirSync(data, { recursive: true });
@@ -67,7 +68,7 @@ async function serve() {
 
 function open(url) {
   window = new BrowserWindow({
-    width: 1500, height: 900, minWidth: 480, minHeight: 400, title: 'Terrain Seed Viewer', backgroundColor: '#0f172a', show: false,
+    width: 1500, height: 900, minWidth: 480, minHeight: 400, title: 'SeedVista', backgroundColor: '#0f172a', show: false,
   });
   window.once('ready-to-show', () => window?.show());
   window.on('closed', () => { window = null; });
@@ -84,7 +85,7 @@ function open(url) {
     if (reason === 'clean-exit') return;
     crashes += 1;
     if (crashes <= 3) webContents.reload();
-    else dialog.showErrorBox('Terrain Seed Viewer', `The view crashed several times (${reason}). Please start the program again.`);
+    else dialog.showErrorBox('SeedVista', `The view crashed several times (${reason}). Please start the program again.`);
   });
   webContents.on('before-input-event', (event, { type, key }) => {
     if (type !== 'keyDown' || !window) return;
@@ -110,7 +111,7 @@ else {
     const port = await serve();
     open(`http://127.0.0.1:${port}/`);
   }).catch(error => {
-    dialog.showErrorBox('Terrain Seed Viewer', `The program could not start: ${error.message}`);
+    dialog.showErrorBox('SeedVista', `The program could not start: ${error.message}`);
     app.exit(1);
   });
 }

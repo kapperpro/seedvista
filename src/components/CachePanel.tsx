@@ -27,7 +27,7 @@ export function CachePanel({ canDelete }: { canDelete: boolean }) {
     const timer = setInterval(update, 4000);
     return () => clearInterval(timer);
   }, []);
-  if (bytes === null) return <p className="text-xs text-slate-400">{IS_WEBSITE ? 'This browser does not let the page keep terrain.' : 'Only available in the Terrain Seed Viewer program.'}</p>;
+  if (bytes === null) return <p className="text-xs text-slate-400">{IS_WEBSITE ? 'This browser does not let the page keep terrain.' : 'Only available in the SeedVista program.'}</p>;
   return (
     <>
       <div className="flex items-center justify-between gap-2">
