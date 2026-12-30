@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { structureIcon } from '../structures/icons.ts';
+import { useMemo, useSyncExternalStore } from 'react';
+import { currentIcons, onIconsChange, structureIcon } from '../structures/icons.ts';
 import type { StructureInfo } from '../structures/types.ts';
 import type { ViewMode } from './TerrainView.tsx';
 
@@ -17,7 +17,9 @@ interface Props {
 const smallButton = 'rounded bg-slate-700 px-2 py-0.5 text-xs font-medium text-slate-100 hover:bg-slate-600';
 
 function Icon({ id }: { id: string }) {
-  const url = useMemo(() => structureIcon(id, 4).toDataURL(), [id]);
+  const icons = useSyncExternalStore(onIconsChange, currentIcons);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the picture depends on the icons as well
+  const url = useMemo(() => structureIcon(id, 4).toDataURL(), [id, icons]);
   return <img src={url} alt="" className="size-[18px] shrink-0" />;
 }
 

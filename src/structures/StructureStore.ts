@@ -1,6 +1,7 @@
 import type { FoundStructure, StructureSource } from '../worldgen/structures.ts';
 import type { StructureData } from '../worldgen/structureData.ts';
 import type { DimensionConfig } from '../worldgen/types.ts';
+import { BuildingStore, type BuildingInput } from '../buildings/BuildingStore.ts';
 import type { TerrainViewer } from '../views/types.ts';
 import { groupKey, groupStructures, structureName } from './groups.ts';
 import type { Marker, StructureGroup, StructureInfo, StructureJob, StructureRequest, StructureResponse } from './types.ts';
@@ -29,6 +30,8 @@ interface Area {
 /** Finds the structures a view needs, nearest first, and hands them over as markers. */
 export class StructureStore {
   private readonly onInfo: (info: StructureInfo | null) => void;
+  /** Follows the markers. */
+  private readonly buildings = new BuildingStore();
   private readonly workers: { worker: Worker; jobs: number; isReady: boolean }[] = [];
   /** Least recently used first. */
   private readonly areas = new Map<string, Marker[]>();
@@ -54,6 +57,7 @@ export class StructureStore {
 
   setViewer(viewer: TerrainViewer | null) {
     this.viewer = viewer;
+    this.buildings.setViewer(viewer);
     this.changed();
   }
 
@@ -62,8 +66,9 @@ export class StructureStore {
     this.changed();
   }
 
-  /** Sets the world whose structures to find, or none. */
-  configure(input: StructureInput | null, seed: bigint) {
+  /** Sets the world whose structures to find, or none, and how they look, if that is known. */
+  configure(input: StructureInput | null, buildings: BuildingInput | null, seed: bigint) {
+    this.buildings.configure(input, buildings, seed);
     if (input?.config === this.input?.config && input?.data === this.input?.data && seed === this.seed) return;
     this.input = input;
     this.seed = seed;
@@ -77,7 +82,7 @@ export class StructureStore {
     this.tooFar = [];
     this.error = null;
     this.isReady = false;
-    this.viewer?.setMarkers([]);
+    this.show([]);
     if (input) {
       this.startWorkers();
       for (const slot of this.workers) {
@@ -101,6 +106,7 @@ export class StructureStore {
     this.epoch += 1;
     clearTimeout(this.timer);
     this.viewer = null;
+    this.buildings.dispose();
     this.workers.forEach(({ worker }) => worker.terminate());
     this.workers.length = 0;
   }
@@ -143,8 +149,13 @@ export class StructureStore {
     this.running.clear();
     this.isReady = false;
     this.error = message;
-    this.viewer?.setMarkers([]);
+    this.show([]);
     this.report();
+  }
+
+  private show(markers: Marker[]) {
+    this.viewer?.setMarkers(markers);
+    this.buildings.setMarkers(markers);
   }
 
   private isShown = ({ id, kinds }: StructureSource) => kinds.some(kind => !this.hidden.has(groupKey(id, kind)));
@@ -193,7 +204,7 @@ export class StructureStore {
       this.areas.delete(key);
     }
     this.tooFar = [...tooFar];
-    viewer.setMarkers(markers);
+    this.show(markers);
     this.dispatch();
     this.report();
   }
@@ -226,6 +237,6 @@ export class StructureStore {
   }
 }
 
-const toMarker = ({ id, set, at }: FoundStructure): Marker => (
-  { id, name: structureName(id), group: groupKey(set, id), x: at[0], y: at[1], z: at[2] }
+const toMarker = ({ id, set, chunkX, chunkZ, at }: FoundStructure): Marker => (
+  { id, name: structureName(id), group: groupKey(set, id), chunkX, chunkZ, x: at[0], y: at[1], z: at[2] }
 );

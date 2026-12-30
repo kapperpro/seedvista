@@ -11,8 +11,8 @@ SeedVista works with Minecraft Java Edition **1.21.1**, **26.2**, **26.3** and *
 ## Features
 
 - **3D view:** fly through the world like a spectator, with trees, caves and real block textures
-- **2D map:** zoom out until you see whole continents
-- **Structures:** villages, strongholds, mansions and more as icons at their place, with a filter and [your own pictures](#your-own-structure-icons) if you like
+- **2D map:** zoom out until you see whole continents; the app starts with it
+- **Structures:** villages, strongholds, mansions and more are built where Minecraft puts them, in 3D and on the map, each with an icon above it, a filter and [your own pictures](#your-own-structure-icons) if you like
 - **All dimensions:** Overworld, Nether, End and those added by datapacks
 - **Datapacks and Fabric mods:** drop in a `.zip` or `.jar` file and the world changes with it
 - **Layers:** cut the world open at any height to look inside
@@ -58,7 +58,9 @@ The first time, the app asks you to accept the [Minecraft EULA](https://aka.ms/M
 
 ## What differs from the game
 
-- Structures are icons, not buildings. Very few of them can be wrong or missing.
+- Very few structures can be wrong or missing, and some villages differ in a few houses.
+- Temples, swamp huts, monuments, fortresses, strongholds, mineshafts and buried treasure have the right place and size but simplified blocks. Mansions are simplified in size as well.
+- The ground is not dug out around structures, so most of those below it only show on the map, or in 3D when you cut the world at a height.
 - Water and lava below ground (aquifers) are missing, which also changes some shores and sea floors.
 - Ore veins are not shown.
 - Trees and details of basalt deltas are in other places.

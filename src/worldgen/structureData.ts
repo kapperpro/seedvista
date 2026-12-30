@@ -31,7 +31,7 @@ const GIANT_PORTALS = Array.from({ length: 3 }, (_, i) => `minecraft:ruined_port
 export const portalNames = { usual: PORTALS, giant: GIANT_PORTALS };
 export const MONUMENT_TAG = 'minecraft:required_ocean_monument_surrounding';
 
-type Reader = () => Promise<Uint8Array | null>;
+export type Reader = () => Promise<Uint8Array | null>;
 
 function readTemplate(bytes: Uint8Array): Template {
   const { root } = NbtFile.read(bytes);
@@ -59,10 +59,9 @@ export function elementsOf(pool: Json): JsonObject[] {
   return Array.isArray(elements) ? elements.flatMap(entry => visit(asObject(asObject(entry).element))) : [];
 }
 
-/** Reads what Minecraft's own files and packs, first to last, say about structures. */
-export async function loadStructures(version: VersionId, packs: Datapack[]): Promise<StructureData> {
+/** The files about structures from Minecraft and from packs, first to last: per path, the file of each that has it. */
+export async function structureFiles(version: VersionId, packs: Datapack[]): Promise<Map<string, Reader[]>> {
   const jar = minecraftJar(version);
-  /** Per path, the file of each pack that has it. */
   const files = new Map<string, Reader[]>();
   for (const path of await jar.list()) if (STRUCTURE_PATTERN.test(path)) files.set(path, [() => jar.read(path)]);
   for (const pack of packs) {
@@ -76,7 +75,12 @@ export async function loadStructures(version: VersionId, packs: Datapack[]): Pro
       part.forEach((file, path) => files.set(path, [...(files.get(path) ?? []), () => file.async('uint8array')]));
     }
   }
+  return files;
+}
 
+/** Reads what Minecraft's own files and packs, first to last, say about structures. */
+export async function loadStructures(version: VersionId, packs: Datapack[], given?: Map<string, Reader[]>): Promise<StructureData> {
+  const files = given ?? await structureFiles(version, packs);
   const data: StructureData = { version, sets: {}, structures: {}, pools: {}, biomeTags: {}, templates: {}, broken: [] };
   const pathOf = (folder: string, id: string, ending = 'json') => `data/${withNamespace(id).replace(':', `/${folder}/`)}.${ending}`;
   const readJson = async (path: string, read: Reader): Promise<Json> => {
