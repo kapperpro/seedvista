@@ -3,7 +3,7 @@ import type { TextureLayer } from '../assets/blocks.ts';
 import { MapView } from '../views/MapView.ts';
 import { View3D } from '../views/View3D.ts';
 import { guardKeys, type HoverPoint, type Point, type TerrainViewer, type ViewOptions } from '../views/types.ts';
-import { IS_WEBSITE } from '../target.ts';
+import { IS_PHONE, IS_WEBSITE } from '../target.ts';
 import type { BuildingInput } from '../buildings/BuildingStore.ts';
 import { StructureStore, type StructureInput } from '../structures/StructureStore.ts';
 import type { Marker, StructureInfo } from '../structures/types.ts';
@@ -55,7 +55,7 @@ export function TerrainView(props: Props) {
 
   const getStats = useCallback(() => viewerRef.current?.getStats() ?? null, []);
 
-  useEffect(() => guardKeys(IS_WEBSITE), []);
+  useEffect(() => guardKeys(IS_WEBSITE, mode === '3d'), [mode]);
 
   useEffect(() => {
     const pool = new TilePool({
@@ -144,7 +144,7 @@ export function TerrainView(props: Props) {
 
       {showStats && <StatsPanel getStats={getStats} />}
 
-      <div role="group" aria-label="View" className="absolute top-3 right-3 flex overflow-hidden rounded bg-slate-950/80 text-lg font-semibold">
+      {!IS_PHONE && <div role="group" aria-label="View" className="absolute top-3 right-3 flex overflow-hidden rounded bg-slate-950/80 text-lg font-semibold">
         {(['2d', '3d'] as const).map(value => (
           <button
             key={value}
@@ -158,7 +158,7 @@ export function TerrainView(props: Props) {
             {value}
           </button>
         ))}
-      </div>
+      </div>}
 
       <div className="pointer-events-none absolute bottom-3 left-3 flex flex-col items-start gap-1.5 font-mono text-xs tabular-nums text-slate-200">
         {pending > 0 && (
