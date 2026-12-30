@@ -1,6 +1,7 @@
 import type { TextureLayer } from '../assets/blocks.ts';
 import { onIconsChange, structureIcon } from '../structures/icons.ts';
 import type { Marker } from '../structures/types.ts';
+import { IS_PHONE } from '../target.ts';
 import { themeFor } from '../worldgen/palette.ts';
 import { VOID } from '../worldgen/SurfaceFinder.ts';
 import { TILE_SAMPLES, tileKey, type TileJob, type TileResult, type World } from '../worldgen/types.ts';
@@ -23,6 +24,8 @@ const HIDDEN_BUILDING_SCALE = 0.9;
 const MAX_BUILDINGS = 120;
 /** Buildings reach this far from where they are said to be, in blocks. */
 const BUILDING_REACH = 128;
+/** How many device pixels per screen pixel get columns of their own. */
+const MAX_SHARPNESS = IS_PHONE ? 1 : 2;
 
 interface Tile {
   image: HTMLCanvasElement;
@@ -188,7 +191,7 @@ export class MapView implements TerrainViewer {
 
   /** The level whose columns are about a device pixel wide, or single blocks when zoomed in. */
   private get level(): number {
-    return Math.max(0, Math.min(MAX_LEVEL, Math.ceil(Math.log2(1 / (this.scale * Math.min(2, window.devicePixelRatio || 1))) - 0.25)));
+    return Math.max(0, Math.min(MAX_LEVEL, Math.ceil(Math.log2(1 / (this.scale * Math.min(MAX_SHARPNESS, window.devicePixelRatio || 1))) - 0.25)));
   }
 
   private get width() {

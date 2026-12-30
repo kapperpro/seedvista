@@ -55,10 +55,13 @@ The first time, the app asks you to accept the [Minecraft EULA](https://aka.ms/M
 | Mouse wheel | Fly to the pointer | Zoom |
 | `W` `A` `S` `D` | Move | Move |
 | `Space` / `Shift` | Up / down | |
+| `Ctrl` while flying | Sprint, until you stop | |
 | `F3` | Show or hide the FPS display | Show or hide the FPS display |
 | `F11` | Full screen | Full screen |
 
-While you fly in the web version, shortcuts such as `Ctrl`+`S` or `Ctrl`+`D` do nothing. Browsers do not let a page block `Ctrl`+`W`, so it asks before it closes right after you were flying. In full screen, Chrome and Edge block that one as well.
+While you fly in the web version, shortcuts such as `Ctrl`+`S` or `Ctrl`+`D` do nothing. Browsers do not let a page block `Ctrl`+`W`, so in 3D it asks before it closes. To sprint, press `Ctrl` after `W`, or use full screen (`F11`), where Chrome and Edge block that one as well.
+
+On phones, the web version only has the 2D map.
 
 ## What differs from the game
 

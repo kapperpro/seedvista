@@ -5,6 +5,8 @@ import { packLayers, type TextureLayer } from '../assets/blocks.ts';
 const QUADS = `attribute vec4 quadPlace;
   attribute vec2 quadSize;
   attribute vec4 quadColor;
+  // Only a square is shown: its corner and size, and 2. Without this attribute it is (0, 0, 0, 1).
+  attribute vec4 quadPart;
   // Bits: which corners of quads facing up, down, west, east, north and south are at the far end.
   const int QUAD_U[6] = int[6](12, 12, 6, 9, 9, 6);
   const int QUAD_V[6] = int[6](6, 9, 12, 12, 12, 12);
@@ -14,7 +16,14 @@ const QUADS = `attribute vec4 quadPlace;
     int corner = int(position.x + 0.5);
     float u = float((QUAD_U[face] >> corner) & 1) * quadPlace.w;
     float v = float((QUAD_V[face] >> corner) & 1) * quadSize.x;
-    return quadPlace.xyz + (face < 2 ? vec3(u, 0., v) : face < 4 ? vec3(0., v, u) : vec3(u, v, 0.));
+    vec3 place = quadPlace.xyz + (face < 2 ? vec3(u, 0., v) : face < 4 ? vec3(0., v, u) : vec3(u, v, 0.));
+    if (quadPart.w < 1.5) return place;
+    // Quads outside collapse to nothing, except for walls right at the edge.
+    vec2 low = quadPart.xy, high = quadPart.xy + quadPart.z;
+    bool isOutside = face >= 4 ? place.z < low.y || place.z > high.y : face >= 2 && (place.x < low.x || place.x > high.x);
+    if (isOutside) return vec3(low.x, place.y, low.y) * vec3(1., 0., 1.);
+    place.xz = clamp(place.xz, low, high);
+    return place;
   }
   `;
 
