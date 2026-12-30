@@ -52,7 +52,7 @@ self.onmessage = async ({ data, ports }: MessageEvent<WorkerRequest>) => {
       }
     }
     const { engine } = builder;
-    const columns = engine && await fetchColumns(engine, builder.dimension, job, job.layer !== null || (job.kind === 'mesh' && job.caves !== false));
+    const columns = engine && await fetchColumns(engine, builder.dimension, builder.roof, job, job.layer !== null || (job.kind === 'mesh' && job.caves !== false));
     const gpu: GpuData = {};
     const ask = async (request: GpuRequest): Promise<void> => {
       const { values, isUnavailable } = await askGpu(epoch, request);

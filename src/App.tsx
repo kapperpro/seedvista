@@ -11,6 +11,7 @@ import type { BuildingInput } from './buildings/BuildingStore.ts';
 import type { StructureInput } from './structures/StructureStore.ts';
 import type { StructureInfo } from './structures/types.ts';
 import { useEngine, type EngineRequest } from './useEngine.ts';
+import { useSavedWorld } from './useSavedWorld.ts';
 import { listDimensions, resolveDimension } from './worldgen/dimension.ts';
 import { parseSeed } from './worldgen/seed.ts';
 import { loadStructures, structureFiles, type Reader, type StructureData } from './worldgen/structureData.ts';
@@ -57,9 +58,12 @@ export function App() {
   const hasMods = packFiles.some(pack => pack.isMod);
   /** Null to decide by the mods. */
   const [runsMods, setRunsMods] = useState<boolean | null>(null);
-  const isRunningMods = !IS_WEBSITE && hasMods && (runsMods ?? packFiles.some(pack => pack.needsCode));
+  const saved = useSavedWorld();
+  const savedWorld = saved.world;
+  const isRunningMods = !IS_WEBSITE && !savedWorld && hasMods && (runsMods ?? packFiles.some(pack => pack.needsCode));
   const [worldType, setWorldType] = useState<string | null>(null);
-  const seed = useMemo(() => parseSeed(settings.seedText), [settings.seedText]);
+  const savedSeed = savedWorld?.seed;
+  const seed = useMemo(() => (savedSeed ? BigInt(savedSeed) : parseSeed(settings.seedText)), [savedSeed, settings.seedText]);
   const request = useMemo<EngineRequest | null>(
     () => (isRunningMods
       ? { packs: packFiles, seed: seed.toString(), version: versionChoice === 'auto' ? null : versionChoice, worldType }
@@ -67,7 +71,10 @@ export function App() {
     [isRunningMods, packFiles, seed, versionChoice, worldType],
   );
   const engine = useEngine(request);
-  const version = engine.version ?? (versionChoice === 'auto' ? autoVersion : versionChoice);
+  /** Where terrain comes from if it is not generated here. */
+  const readyDimensions = savedWorld?.dimensions ?? engine.dimensions;
+  const isReadyMade = isRunningMods || savedWorld !== null;
+  const version = savedWorld?.looksLike ?? engine.version ?? (versionChoice === 'auto' ? autoVersion : versionChoice);
   const packs = useMemo(() => packFiles.map(pack => pack.forVersion(version)), [packFiles, version]);
   const [loaded, setLoaded] = useState<{ version: VersionId; registries: Registries } | null>(null);
   const vanilla = loaded?.version === version ? loaded.registries : null;
@@ -100,21 +107,22 @@ export function App() {
 
   const registries = useMemo(() => vanilla && mergeRegistries(vanilla, packs), [vanilla, packs]);
   const dimensions = useMemo(
-    () => engine.dimensions?.map(({ id }) => id) ?? (registries ? listDimensions(registries) : []),
-    [registries, engine.dimensions],
+    () => readyDimensions?.map(({ id }) => id) ?? (registries ? listDimensions(registries) : []),
+    [registries, readyDimensions],
   );
   // The selected dimension disappears when the datapack that added it is removed.
-  const dimension = !registries || (isRunningMods && !engine.dimensions) || dimensions.includes(settings.dimension) ? settings.dimension : DEFAULT_DIMENSION;
+  const dimension = !registries || (isRunningMods && !engine.dimensions) || dimensions.includes(settings.dimension) ? settings.dimension
+    : dimensions.includes(DEFAULT_DIMENSION) ? DEFAULT_DIMENSION : dimensions[0] ?? DEFAULT_DIMENSION;
 
   const { config, configError } = useMemo<{ config: DimensionConfig | null; configError: string | null }>(() => {
     if (!registries) return { config: null, configError: null };
-    if (isRunningMods) return { config: engine.dimensions?.find(({ id }) => id === dimension) ?? null, configError: null };
+    if (isReadyMade) return { config: readyDimensions?.find(({ id }) => id === dimension) ?? null, configError: null };
     try {
       return { config: resolveDimension(registries, dimension, vanilla!, version), configError: null };
     } catch (error) {
       return { config: null, configError: (error as Error).message };
     }
-  }, [registries, dimension, vanilla, version, isRunningMods, engine.dimensions]);
+  }, [registries, dimension, vanilla, version, isReadyMade, readyDimensions]);
 
   const [scenery, setScenery] = useState<Scenery | null>(null);
   const [sceneryError, setSceneryError] = useState<string | null>(null);
@@ -145,7 +153,7 @@ export function App() {
   useEffect(() => localStorage.setItem('showStructures', showsStructures ? 'yes' : 'no'), [showsStructures]);
   useEffect(() => localStorage.setItem('hiddenStructures', JSON.stringify([...hiddenStructures])), [hiddenStructures]);
   // The terrain comes first; so nothing is read before there is some, or if structures are off.
-  const needsStructures = showsStructures && !isRunningMods && vanilla !== null;
+  const needsStructures = showsStructures && !isReadyMade && vanilla !== null;
   const hasStructures = structureData?.packs === packs && structureData.version === version;
   useEffect(() => {
     if (!needsStructures || hasStructures) return undefined;
@@ -218,6 +226,12 @@ export function App() {
     [],
   );
 
+  const { open: openSaved } = saved;
+  const openWorld = useCallback(async (path: string) => {
+    const world = await openSaved(path);
+    if (world) setSettings(current => ({ ...current, dimension: DEFAULT_DIMENSION, layer: null, x: world.x, z: world.z, jumps: current.jumps + 1 }));
+  }, [openSaved]);
+
   const { showStats } = settings;
   useEffect(() => localStorage.setItem('showStats', showStats ? 'yes' : 'no'), [showStats]);
   useEffect(() => localStorage.setItem('speed', String(speed ?? 'auto')), [speed]);
@@ -247,6 +261,8 @@ export function App() {
         isRunningMods={isRunningMods}
         onRunMods={setRunsMods}
         engine={engine}
+        saved={saved}
+        onOpenWorld={openWorld}
         onWorldType={setWorldType}
         versionChoice={versionChoice}
         autoVersion={autoVersion}

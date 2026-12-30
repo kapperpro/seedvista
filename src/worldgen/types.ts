@@ -75,6 +75,8 @@ export interface EngineWorld {
   biomes: string[];
   /** Ids of blocks that the terrain is made of. */
   blocks: string[];
+  /** Whether this is a world as it was saved, to which nothing must be added. */
+  isSaved?: boolean;
 }
 
 /** sRGB, 0–255. */
