@@ -8,7 +8,7 @@ const HERE = import.meta.dirname;
 const ROOT = path.join(HERE, '..');
 const APP = path.join(HERE, 'app');
 const OUTPUT = path.join(HERE, 'output');
-const NAME = 'Terrain Seed Viewer';
+const NAME = 'SeedVista';
 const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 /** A part of the details Windows shows about a program. */
@@ -50,6 +50,7 @@ const inside = path.join(APP, 'resources', 'app');
 fs.mkdirSync(path.join(inside, 'engine', 'bridge'), { recursive: true });
 fs.cpSync(path.join(ROOT, 'dist'), path.join(inside, 'dist'), { recursive: true });
 fs.cpSync(path.join(ROOT, 'app'), path.join(inside, 'app'), { recursive: true });
+for (const file of ['LICENSE', 'NOTICE']) fs.copyFileSync(path.join(ROOT, file), path.join(inside, file));
 const engine = path.join(ROOT, 'engine');
 for (const file of fs.readdirSync(engine).filter(name => name.endsWith('.mjs'))) fs.copyFileSync(path.join(engine, file), path.join(inside, 'engine', file));
 fs.copyFileSync(path.join(engine, 'bridge', 'seedbridge.jar'), path.join(inside, 'engine', 'bridge', 'seedbridge.jar'));

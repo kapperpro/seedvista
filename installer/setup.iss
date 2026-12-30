@@ -1,5 +1,7 @@
 ; The installer, see build.mjs.
-#define Name "Terrain Seed Viewer"
+#define Name "SeedVista"
+; What the program was called at first. Its data is still in a folder of that name, see app/main.mjs.
+#define FirstName "Terrain Seed Viewer"
 
 [Setup]
 AppId={{6E0B3C55-2B0E-4C57-9C9C-7B1D5A3F8E21}
@@ -19,7 +21,7 @@ WizardStyle=modern
 SetupIconFile=output\icon.ico
 UninstallDisplayIcon={app}\{#Name}.exe
 OutputDir=output
-OutputBaseFilename=Terrain Seed Viewer Setup {#Version}
+OutputBaseFilename={#Name} Setup {#Version}
 Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=yes
@@ -34,6 +36,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Files of an earlier version.
 Type: filesandordirs; Name: "{app}\resources"
+Type: files; Name: "{app}\{#FirstName}.exe"
+Type: files; Name: "{autoprograms}\{#FirstName}.lnk"
+Type: files; Name: "{autodesktop}\{#FirstName}.lnk"
 
 [Files]
 Source: "app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -47,4 +52,4 @@ Filename: "{app}\{#Name}.exe"; Description: "{cm:LaunchProgram,{#Name}}"; Flags:
 
 [UninstallDelete]
 ; Temporary terrain and the Minecraft servers that mods ran in.
-Type: filesandordirs; Name: "{localappdata}\{#Name}"
+Type: filesandordirs; Name: "{localappdata}\{#FirstName}"
