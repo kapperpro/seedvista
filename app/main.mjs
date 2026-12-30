@@ -54,7 +54,11 @@ function listen(server, port) {
 }
 
 async function serve() {
-  const { begin, handle } = await import('../engine/engine.mjs');
+  const { begin, handle, setFolderDialog } = await import('../engine/engine.mjs');
+  setFolderDialog(async () => {
+    const { filePaths } = await dialog.showOpenDialog(window, { title: 'Choose the folder of a Minecraft world', properties: ['openDirectory', 'dontAddToRecent'] });
+    return filePaths[0];
+  });
   begin();
   const server = http.createServer((request, response) => {
     const work = async () => handle(request, response, () => sendFile(request, response));

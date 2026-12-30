@@ -224,6 +224,12 @@ export class TileBuilder {
     return this.world.config.id;
   }
 
+  /** The height at which a dimension with a ceiling ends. */
+  get roof(): number | null {
+    const { hasCeiling, minY, height } = this.world.config;
+    return hasCeiling ? minY + height : null;
+  }
+
   /** What the graphics card can compute for a tile. */
   gpuRequests(id: TileId, kind: TileKind): GpuRequest[] {
     if (this.engine) return [];
@@ -282,7 +288,7 @@ export class TileBuilder {
         ? elevationLinear[Math.max(0, Math.min(elevationLinear.length - 1, y - config.minY))]
         : look.flat ?? this.linearTints[biomes[at]][look.tint];
     const layerOf = (layer: number) => (elevationLinear ? PLAIN_LAYER : layer);
-    const lava = hasHiddenCaves ? this.lookByName.get('minecraft:lava') : undefined;
+    const lava = hasHiddenCaves && !this.engine?.isSaved ? this.lookByName.get('minecraft:lava') : undefined;
     const lavaY = config.minY + CAVE_LAVA_HEIGHT;
     // Exposed ground further down than this repeats the last block; far away it would not be seen anyway.
     const detailDepth = step === 1 ? 64 : step <= 4 ? 10 : 3;
@@ -661,6 +667,7 @@ export class TileBuilder {
   }
 
   private addLandmarks(grid: Grid) {
+    if (this.engine?.isSaved) return;
     if (this.pillars) this.addEndLandmarks(grid, this.pillars);
     if (this.delta >= 0 && grid.biomes.includes(this.delta)) this.addDelta(grid);
   }
@@ -812,7 +819,7 @@ export class TileBuilder {
   /** The block seen from above, which may be snow lying on the surface. */
   private coverBlock(grid: Grid, at: number): number {
     const { tops, biomes } = grid;
-    const isSnowy = this.snow >= 0 && this.isSurface(grid, at)
+    const isSnowy = this.snow >= 0 && !this.engine?.isSaved && this.isSurface(grid, at)
       && tops[at] >= (this.theme.fluid?.y ?? -Infinity) && isFrozen(this.world.biomes[biomes[at]], tops[at]);
     return isSnowy ? this.snow : this.topBlock(grid, at);
   }
@@ -832,7 +839,7 @@ export class TileBuilder {
       if (fluidY[at] === VOID || top === VOID) return null;
       y = Math.min(fluidY[at], limit);
       name = blocks[this.engineBlocks[fluidBlock[at]]].id;
-      if (name === 'minecraft:water' && y === config.seaLevel && this.ice >= 0 && isFrozen(this.world.biomes[biomes[at]], y)) name = blocks[this.ice].id;
+      if (name === 'minecraft:water' && !this.engine!.isSaved && y === config.seaLevel && this.ice >= 0 && isFrozen(this.world.biomes[biomes[at]], y)) name = blocks[this.ice].id;
     } else if (top === VOID || config.fluid === 'none') return null;
     else if (config.fluid === 'lava') {
       y = Math.min(config.seaLevel, limit);

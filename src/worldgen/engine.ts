@@ -26,20 +26,23 @@ export interface EngineColumns {
   strata: Strata[][];
 }
 
-export async function fetchColumns(engine: EngineWorld, dimension: string, { level, tx, tz, layer }: TileId, hasCaves: boolean): Promise<EngineColumns> {
-  const query = new URLSearchParams({ token: engine.token, dimension, level: String(level), x: String(tx), z: String(tz) });
+/** The `roof` is where the ceiling of a dimension ends, which hides everything below. */
+export async function fetchColumns(engine: EngineWorld, dimension: string, roof: number | null, { level, tx, tz, layer }: TileId, hasCaves: boolean): Promise<EngineColumns> {
+  const { isSaved } = engine;
+  // Saved worlds are named by dimension and state.
+  const query = new URLSearchParams({ token: engine.token, dimension: isSaved ? `${dimension} ${engine.mods}` : dimension, level: String(level), x: String(tx), z: String(tz) });
   if (!hasCaves) query.set('caves', '0');
   let response: Response;
   try {
-    response = await fetch(`${engine.url}/tile?${query}`);
+    response = await fetch(`${engine.url}/tile?${query}`, isSaved ? { headers: { 'X-Seed-Viewer': '1' } } : undefined);
   } catch {
-    throw new Error('The Minecraft server that runs the mods has stopped');
+    throw new Error(isSaved ? 'The program that reads the world has stopped' : 'The Minecraft server that runs the mods has stopped');
   }
-  if (!response.ok) throw new Error(`The mods could not generate terrain: ${(await response.text()).slice(0, 300)}`);
-  return decode(await response.arrayBuffer(), layer);
+  if (!response.ok) throw new Error(`${isSaved ? 'The world could not be read' : 'The mods could not generate terrain'}: ${(await response.text()).slice(0, 300)}`);
+  return decode(await response.arrayBuffer(), layer, isSaved && layer === null ? roof : null);
 }
 
-function decode(buffer: ArrayBuffer, layer: number | null): EngineColumns {
+function decode(buffer: ArrayBuffer, layer: number | null, roof: number | null): EngineColumns {
   const length = new DataView(buffer).getInt32(0, true);
   const list = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, length))) as [number, string, number][];
   const data = new Int16Array(buffer, 4 + Math.ceil(length / 4) * 4);
@@ -64,7 +67,9 @@ function decode(buffer: ArrayBuffer, layer: number | null): EngineColumns {
     at += 4;
     for (let run = 0; run < runCount; run += 1) {
       const [top, bottom, parts] = [data[at], data[at + 1], data[at + 2]];
-      if (bottom < limit) {
+      // The rest shows what is below the ceiling, unless there is nothing but rock.
+      const isRoof = roof !== null && top >= roof && run + 1 < runCount;
+      if (bottom < limit && !isRoof) {
         const part: Strata = { blocks: [], depths: [], cut: Math.max(0, top - limit) };
         for (let i = 0; i < parts; i += 1) {
           part.blocks.push(data[at + 3 + i * 2]);
