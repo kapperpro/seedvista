@@ -13,6 +13,17 @@ interface Waiting {
 const MAX_RUNNING = 3;
 /** Milliseconds that tiles wait for the graphics card to get ready. */
 const PATIENCE = 4000;
+/** Milliseconds that a batch on a fast graphics card should take at most. */
+const BATCH_TIME = 48;
+/** A graphics card that takes more milliseconds than this for a tile is slow: it could hardly draw the page meanwhile. */
+const SLOW_TILE = 8;
+/** Batches after which it is known how fast the graphics card is. They get larger as long as they take less than TRIAL_TIME. */
+const TRIALS = 3;
+const TRIAL_TIME = 24;
+/** Milliseconds that a slow graphics card rests after a batch, at most. */
+const MAX_REST = 100;
+/** Tiles that wait for a slow graphics card at most; the processor is faster with whatever comes on top. */
+const MAX_BACKLOG = 4;
 
 let epoch = -1;
 let generator: GpuGenerator | null = null;
@@ -21,7 +32,36 @@ let waiting: Waiting[] = [];
 let early: Waiting[] = [];
 let isStarting = false;
 let running = 0;
+/** Whether a batch has the graphics card to itself. */
+let isAlone = false;
+/** Whether a slow graphics card gets time to draw the page. */
+let isResting = false;
 let device: Promise<GPUDevice | null> | undefined;
+
+interface Pace {
+  /** Milliseconds that the graphics card takes for one request. */
+  time: number;
+  /** Requests in the next batch, until it is known how fast it is. */
+  size: number;
+  batches: number;
+}
+/** By kind and size of the request, for this world. */
+const paces = new Map<string, Pace>();
+
+const paceOf = ({ kind, size }: GpuRequest) => paces.get(`${kind} ${size}`);
+const isKnown = (request: GpuRequest) => (paceOf(request)?.batches ?? 0) >= TRIALS;
+const isSlow = (request: GpuRequest) => isKnown(request) && paceOf(request)!.time > SLOW_TILE;
+
+/** Learns how fast the graphics card is from a batch that it had to itself. */
+function learn(request: GpuRequest, count: number, total: number) {
+  const own = total / count;
+  const pace = paceOf(request) ?? { time: own, size: 1, batches: 0 };
+  paces.set(`${request.kind} ${request.size}`, pace);
+  pace.batches += 1;
+  // Whatever else is going on can only make it slower.
+  pace.time = Math.min(own, pace.time * 1.05);
+  if (total < TRIAL_TIME) pace.size *= 2;
+}
 
 async function openDevice(): Promise<GPUDevice | null> {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
@@ -41,14 +81,19 @@ const reply = ({ port, id, request }: Waiting, values: GpuReply['values']) =>
   port.postMessage({ id, values, isUnavailable: !values && (generator?.lacks(request) ?? true) } satisfies GpuReply, values ? [values.buffer] : []);
 
 function pump() {
-  while (running < MAX_RUNNING && waiting.length > 0) {
+  while (running < MAX_RUNNING && waiting.length > 0 && !isResting && !isAlone) {
     const used = generator;
     const first = waiting[0].request;
+    // One batch at a time until it is known how long they take, or if that is long.
+    const needsAll = !isKnown(first) || isSlow(first);
+    if (used && running > 0 && needsAll) return;
     if (!used) {
       waiting.splice(0).forEach(item => reply(item, null));
       return;
     }
-    const capacity = used.capacity(first);
+    const pace = paceOf(first);
+    const size = !isKnown(first) ? pace?.size ?? 1 : isSlow(first) ? 1 : Math.floor(BATCH_TIME / pace!.time);
+    const capacity = Math.min(used.capacity(first), size);
     const batch: Waiting[] = [];
     waiting = waiting.filter(item => {
       const { kind, size, step } = item.request;
@@ -57,11 +102,27 @@ function pump() {
       return !fits;
     });
     running += 1;
+    isAlone = needsAll;
+    const start = performance.now();
     used.run(batch.map(item => item.request))
-      .then(results => batch.forEach((item, i) => reply(item, results[i])))
+      .then(results => {
+        if (used === generator && needsAll) learn(first, batch.length, performance.now() - start);
+        // Those that came before it was known how long they take.
+        while (waiting.length > 0 && isBusy(waiting[waiting.length - 1].request)) reply(waiting.pop()!, null);
+        batch.forEach((item, i) => reply(item, results[i]));
+      })
       .catch(() => batch.forEach(item => reply(item, null)))
       .finally(() => {
         running -= 1;
+        isAlone = false;
+        const rest = isSlow(first) ? Math.min(MAX_REST, performance.now() - start) : 0;
+        if (rest > 0) {
+          isResting = true;
+          setTimeout(() => {
+            isResting = false;
+            pump();
+          }, rest);
+        }
         pump();
       });
   }
@@ -76,8 +137,11 @@ function listen(port: MessagePort) {
   };
 }
 
+/** Whether a slow graphics card has enough to do already. */
+const isBusy = (request: GpuRequest) => isSlow(request) && waiting.length > MAX_BACKLOG;
+
 function accept(item: Waiting) {
-  if (!generator?.can(item.request)) {
+  if (!generator?.can(item.request) || isBusy(item.request)) {
     reply(item, null);
     return;
   }
@@ -98,6 +162,7 @@ self.onmessage = async ({ data, ports }: MessageEvent<WorkerRequest | { type: 'c
   [...early.splice(0), ...waiting.splice(0)].forEach(item => reply(item, null));
   generator?.dispose();
   generator = null;
+  paces.clear();
   isStarting = false;
   if (data.world.config.engine) return;
   isStarting = true;
