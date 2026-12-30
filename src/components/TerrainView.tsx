@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TextureLayer } from '../assets/blocks.ts';
 import { MapView } from '../views/MapView.ts';
 import { View3D } from '../views/View3D.ts';
-import type { HoverPoint, Point, TerrainViewer, ViewOptions } from '../views/types.ts';
+import { guardKeys, type HoverPoint, type Point, type TerrainViewer, type ViewOptions } from '../views/types.ts';
+import { IS_WEBSITE } from '../target.ts';
 import type { BuildingInput } from '../buildings/BuildingStore.ts';
 import { StructureStore, type StructureInput } from '../structures/StructureStore.ts';
 import type { Marker, StructureInfo } from '../structures/types.ts';
@@ -53,6 +54,8 @@ export function TerrainView(props: Props) {
   const [zoom, setZoom] = useState<string | null>(null);
 
   const getStats = useCallback(() => viewerRef.current?.getStats() ?? null, []);
+
+  useEffect(() => guardKeys(IS_WEBSITE), []);
 
   useEffect(() => {
     const pool = new TilePool({

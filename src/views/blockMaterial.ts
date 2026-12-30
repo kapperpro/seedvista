@@ -30,6 +30,8 @@ export class BlockMaterials {
   private readonly anisotropy: number;
   private readonly hasHoles: boolean;
   private readonly textures: { value: THREE.DataArrayTexture };
+  /** Whether the graphics card has the textures. */
+  private isUploaded = false;
 
   /** With `hasHoles`, alpha counts from a half, and below there are holes. */
   constructor(anisotropy: number, hasHoles = false) {
@@ -67,7 +69,8 @@ export class BlockMaterials {
     }
     if (layers.length === known) return;
     data.set(packLayers(layers.slice(known), size), known * size * size * 4);
-    for (let layer = known; layer < layers.length; layer += 1) texture.addLayerUpdate(layer);
+    // Until the first upload there is nothing to update: with single layers listed, only those would get there.
+    if (this.isUploaded) for (let layer = known; layer < layers.length; layer += 1) texture.addLayerUpdate(layer);
     texture.needsUpdate = true;
   }
 
@@ -86,6 +89,8 @@ export class BlockMaterials {
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.generateMipmaps = true;
     texture.anisotropy = this.anisotropy;
+    this.isUploaded = false;
+    texture.onUpdate = () => { this.isUploaded = true; };
     texture.needsUpdate = true;
     return texture;
   }

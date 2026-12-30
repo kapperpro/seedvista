@@ -62,7 +62,7 @@ export function placePiece(piece: Piece, library: Library, grid: Grid, ground: G
   if (!template) return;
   const { rotation, isMirrored = false, followsGround, clears, processors = [], integrity = 1 } = piece;
   const { seaLevel, fluid } = ground.config;
-  const isWater = ([x, y, z]: Position) => fluid === 'water' && y < seaLevel && y >= ground.heightAt(x, z, false);
+  const isWater = ([x, y, z]: Position) => fluid === 'water' && y < seaLevel && y >= ground.roughHeightAt(x, z, false);
   const numbers = template.states.map(state => {
     if (NOTHING.test(state.name)) return -1;
     if (AIR.test(state.name)) return clears ? 0 : -1;
@@ -95,7 +95,8 @@ export function supportPiece(piece: Piece, library: Library, grid: Grid, ground:
     for (let dx = 0; dx < width; dx += 1) {
       const [x, y, z] = placeIn(piece, [dx, 0, dz]);
       if (grid.get(x, y, z) === 0) continue;
-      const bottom = Math.max(ground.heightAt(x, z, false), y - MAX_FOUNDATION);
+      // What is too much of it is in the ground.
+      const bottom = Math.max(ground.roughHeightAt(x, z, false) - 2, y - MAX_FOUNDATION);
       for (let below = y - 1; below >= bottom && grid.get(x, below, z) === 0; below -= 1) grid.set(x, below, z, soil);
     }
   }

@@ -34,7 +34,7 @@ for (const file of fs.readdirSync(path.join(WORK, 'reference')).filter(name => /
   for (const [dimension, { starts }] of Object.entries(reference.dimensions)) {
     const config = resolveDimension(registries, dimension, vanilla, version);
     const finder = new StructureFinder(config, createGenerator(config, seed), data, seed);
-    const ground = { config, seed, heightAt: (x, z, withFluid) => finder.heightAt(x, z, withFluid) };
+    const ground = { config, seed, heightAt: (x, z, withFluid) => finder.heightAt(x, z, withFluid), roughHeightAt: (x, z, withFluid) => finder.heightAt(x, z, withFluid) };
     for (const { id, x, z, pieces } of starts) {
       const type = data.structures[id].type.replace('minecraft:', '');
       const of = ((totals[set] ??= {})[id] ??= { right: 0, wrong: 0, milliseconds: 0 });

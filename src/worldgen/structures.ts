@@ -417,9 +417,9 @@ export class StructureFinder {
     return withFluid && fluid !== 'none' ? Math.max(ground, seaLevel) : ground;
   }
 
-  /** Y above the highest block of each column of a chunk, or VOID: by Z, then X. */
-  heightsIn(chunkX: number, chunkZ: number): Int16Array {
-    return this.surface.sample(chunkX * 16, chunkZ * 16, 1, 16);
+  /** Y above the highest block of columns of a chunk that are `step` blocks apart, or VOID: by Z, then X. */
+  heightsIn(chunkX: number, chunkZ: number, step: number): Int16Array {
+    return this.surface.sample(chunkX * 16, chunkZ * 16, step, 16 / step);
   }
 
   /** The id of a biome. */
