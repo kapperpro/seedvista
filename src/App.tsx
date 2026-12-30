@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Sidebar, type Settings } from './components/Sidebar.tsx';
 import { TerrainView, type ViewMode } from './components/TerrainView.tsx';
+import { Assets } from './assets/assets.ts';
 import { loadScenery, type Scenery } from './assets/world.ts';
 import { mergeRegistries, type PackFile } from './worldgen/datapack.ts';
 import { IS_WEBSITE } from './target.ts';
+import { setMinecraftIcons } from './structures/icons.ts';
+import { loadMinecraftIcons } from './structures/minecraftIcons.ts';
+import type { BuildingInput } from './buildings/BuildingStore.ts';
 import type { StructureInput } from './structures/StructureStore.ts';
 import type { StructureInfo } from './structures/types.ts';
 import { useEngine, type EngineRequest } from './useEngine.ts';
 import { listDimensions, resolveDimension } from './worldgen/dimension.ts';
 import { parseSeed } from './worldgen/seed.ts';
-import { loadStructures, type StructureData } from './worldgen/structureData.ts';
+import { loadStructures, structureFiles, type Reader, type StructureData } from './worldgen/structureData.ts';
 import type { DimensionConfig, Registries, World } from './worldgen/types.ts';
 import { loadVanilla } from './worldgen/vanilla.ts';
 import { DEFAULT_VERSION, type VersionChoice, type VersionId } from './worldgen/versions.ts';
@@ -41,7 +45,7 @@ export function App() {
     textureSize: 8,
     style: 'blocks',
   });
-  const [mode, setMode] = useState<ViewMode>('3d');
+  const [mode, setMode] = useState<ViewMode>('2d');
   const [packFiles, setPackFiles] = useState<PackFile[]>([]);
   const [versionChoice, setVersionChoice] = useState<VersionChoice>('auto');
   // By default, packs get the data of the version they were made for.
@@ -130,7 +134,7 @@ export function App() {
   const [hidden] = useState(readHidden);
   const [showsStructures, setShowsStructures] = useState(!hidden.all);
   const [hiddenStructures, setHiddenStructures] = useState<ReadonlySet<string>>(hidden.groups);
-  const [structureData, setStructureData] = useState<{ packs: typeof packs; version: VersionId; data: StructureData } | null>(null);
+  const [structureData, setStructureData] = useState<{ packs: typeof packs; version: VersionId; data: StructureData; files: Map<string, Reader[]> } | null>(null);
   const [structureError, setStructureError] = useState<string | null>(null);
   const [structureAttempt, setStructureAttempt] = useState(0);
   const [structureInfo, setStructureInfo] = useState<StructureInfo | null>(null);
@@ -143,9 +147,9 @@ export function App() {
     if (!needsStructures || hasStructures) return undefined;
     let cancelled = false;
     setStructureError(null);
-    loadStructures(version, packs).then(
-      data => {
-        if (!cancelled) setStructureData({ packs, version, data });
+    structureFiles(version, packs).then(async files => ({ files, data: await loadStructures(version, packs, files) })).then(
+      found => {
+        if (!cancelled) setStructureData({ packs, version, ...found });
       },
       (error: Error) => {
         if (!cancelled) setStructureError(error.message);
@@ -155,6 +159,19 @@ export function App() {
       cancelled = true;
     };
   }, [needsStructures, hasStructures, version, packs, structureAttempt]);
+  useEffect(() => {
+    if (!needsStructures) return undefined;
+    let cancelled = false;
+    loadMinecraftIcons(new Assets(packs, version)).then(
+      icons => {
+        if (!cancelled) setMinecraftIcons(icons);
+      },
+      (error: Error) => console.warn(`Structures keep their simple icons: ${error.message}`),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [needsStructures, packs, version]);
   const structures = useMemo<StructureInput | null>(
     () => (needsStructures && hasStructures && config ? { config, data: structureData.data } : null),
     [needsStructures, hasStructures, structureData, config],
@@ -167,6 +184,19 @@ export function App() {
     () => (isCurrent ? { config: scenery.config, biomes: scenery.biomes, blocks: scenery.blocks, style } : null),
     [isCurrent, scenery, style],
   );
+  const buildings = useMemo<BuildingInput | null>(() => {
+    if (!structures || !isCurrent) return null;
+    const assets = new Assets(packs, version);
+    const files = structureData!.files;
+    return {
+      colors: Object.fromEntries(scenery.biomes.map(({ id, grass, foliage, water }) => [id, { grass, foliage, water }])),
+      read: async path => {
+        if (!path.startsWith('assets/')) return await files.get(path)?.at(-1)?.() ?? null;
+        const blob = await assets.blob(path);
+        return blob && new Uint8Array(await blob.arrayBuffer());
+      },
+    };
+  }, [structures, isCurrent, scenery, structureData, packs, version]);
   const [autoRadius, setAutoRadius] = useState(0);
 
   const { x, z, radius, detail, isSolid, jumps } = settings;
@@ -239,6 +269,7 @@ export function App() {
         options={options}
         showStats={settings.showStats}
         structures={structures}
+        buildings={buildings}
         hiddenStructures={hiddenStructures}
         onStructures={setStructureInfo}
         onError={setTerrainError}

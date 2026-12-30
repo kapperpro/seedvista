@@ -3,6 +3,7 @@ import type { TextureLayer } from '../assets/blocks.ts';
 import { MapView } from '../views/MapView.ts';
 import { View3D } from '../views/View3D.ts';
 import type { HoverPoint, Point, TerrainViewer, ViewOptions } from '../views/types.ts';
+import type { BuildingInput } from '../buildings/BuildingStore.ts';
 import { StructureStore, type StructureInput } from '../structures/StructureStore.ts';
 import type { Marker, StructureInfo } from '../structures/types.ts';
 import { StatsPanel } from './StatsPanel.tsx';
@@ -25,6 +26,8 @@ interface Props {
   showStats: boolean;
   /** What is needed to find structures, or null to show none. */
   structures: StructureInput | null;
+  /** What is needed to build them, or null while that is unknown. */
+  buildings: BuildingInput | null;
   /** Keys of the structure groups not to show. */
   hiddenStructures: ReadonlySet<string>;
   onStructures: (info: StructureInfo | null) => void;
@@ -33,7 +36,7 @@ interface Props {
 }
 
 export function TerrainView(props: Props) {
-  const { mode, onModeChange, world, textures, textureSize, seed, jump, options, showStats, structures, hiddenStructures, onStructures, onRadius, onError } = props;
+  const { mode, onModeChange, world, textures, textureSize, seed, jump, options, showStats, structures, buildings, hiddenStructures, onStructures, onRadius, onError } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const poolRef = useRef<TilePool | null>(null);
   const storeRef = useRef<StructureStore | null>(null);
@@ -122,7 +125,7 @@ export function TerrainView(props: Props) {
     viewerRef.current?.setOptions(options);
   }, [options]);
 
-  useEffect(() => storeRef.current?.configure(structures, seed), [structures, seed, onStructures]);
+  useEffect(() => storeRef.current?.configure(structures, buildings, seed), [structures, buildings, seed, onStructures]);
   useEffect(() => storeRef.current?.setHidden(hiddenStructures), [hiddenStructures, onStructures]);
 
   const lastJump = useRef(jump);
@@ -138,14 +141,14 @@ export function TerrainView(props: Props) {
 
       {showStats && <StatsPanel getStats={getStats} />}
 
-      <div role="group" aria-label="View" className="absolute top-3 right-3 flex overflow-hidden rounded bg-slate-950/80 text-sm font-medium">
-        {(['3d', '2d'] as const).map(value => (
+      <div role="group" aria-label="View" className="absolute top-3 right-3 flex overflow-hidden rounded bg-slate-950/80 text-lg font-semibold">
+        {(['2d', '3d'] as const).map(value => (
           <button
             key={value}
             type="button"
             aria-pressed={mode === value}
             onClick={() => onModeChange(value)}
-            className={`px-4 py-2 uppercase ${
+            className={`px-6 py-3 uppercase ${
               mode === value ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800'
             }`}
           >
