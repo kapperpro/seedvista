@@ -1,4 +1,5 @@
 import type { TextureLayer } from '../assets/blocks.ts';
+import type { Building } from '../buildings/types.ts';
 import type { Marker } from '../structures/types.ts';
 import type { Biome, TileJob, TileResult, World } from '../worldgen/types.ts';
 
@@ -16,6 +17,14 @@ export interface HoverPoint extends Point {
 export interface Area extends Point {
   reachX: number;
   reachZ: number;
+}
+
+/** Where a view shows buildings. */
+export interface BuildingArea extends Area {
+  /** How many there may be at once. */
+  limit: number;
+  /** Highest Y to show, or null for everything. */
+  layer: number | null;
 }
 
 export interface ViewOptions {
@@ -65,6 +74,11 @@ export interface TerrainViewer {
    */
   structureArea(spacing: number, kinds: number): Area | null;
   setMarkers(markers: Marker[]): void;
+  /** Where to show the buildings of structures, or null if they would be too small. */
+  buildingArea(): BuildingArea | null;
+  setBuildings(buildings: Map<Marker, Building>): void;
+  /** Uses these textures for buildings. More are added at the end as time goes on. */
+  setBuildingTextures(layers: TextureLayer[]): void;
   getStats(): ViewStats;
   dispose(): void;
 }

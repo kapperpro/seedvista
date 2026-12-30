@@ -124,8 +124,3 @@ export function mineshaftPieces(random: JavaRandom, x: number, z: number): Box[]
 
   return pieces;
 }
-
-/** The box around all pieces, which decides how high Minecraft puts a mineshaft. */
-export function mineshaftBounds(random: JavaRandom, x: number, z: number): Box {
-  return mineshaftPieces(random, x, z).reduce((all, piece) => all.map((value, i) => (i < 3 ? Math.min : Math.max)(value, piece[i])) as Box);
-}

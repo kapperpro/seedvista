@@ -1,6 +1,6 @@
 # Your own structure icons
 
-Put pictures here to replace the icons that SeedVista draws for structures. They are used in the Windows app, on the web version and in the list next to the map.
+Put pictures here to replace the icons that SeedVista shows for structures. Without them, it makes icons of Minecraft's own textures, which it reads from Mojang's servers while it runs; they are not part of this project. Your pictures are used in the Windows app, on the web version and in the list next to the map.
 
 1. Save the picture as `.png` or `.webp`. Square works best, for example 64 × 64 pixels. The background can be transparent.
 2. Name it after the structure, for example `village.png`.

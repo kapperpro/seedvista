@@ -3,7 +3,7 @@ import { BiomeSampler, listBiomes } from './biomes.ts';
 import { list } from './checks.ts';
 import type { Generator } from './generator.ts';
 import { JavaRandom } from './javaRandom.ts';
-import { mineshaftBounds, type Box } from './mineshaft.ts';
+import { mineshaftPieces, type Box } from './mineshaft.ts';
 import { elementsOf, MONUMENT_TAG, portalNames, type Position, type StructureData, type Template } from './structureData.ts';
 import { SurfaceFinder, VOID } from './SurfaceFinder.ts';
 import { asObject, withNamespace, withoutNamespace, type DimensionConfig, type Json, type JsonObject } from './types.ts';
@@ -19,9 +19,9 @@ export interface FoundStructure {
 }
 
 /** Turns around the Y axis, a quarter clockwise each. */
-type Rotation = 0 | 1 | 2 | 3;
+export type Rotation = 0 | 1 | 2 | 3;
 
-function rotate([x, y, z]: Position, rotation: Rotation, pivotX = 0, pivotZ = 0): Position {
+export function rotate([x, y, z]: Position, rotation: Rotation, pivotX = 0, pivotZ = 0): Position {
   switch (rotation) {
     case 0: return [x, y, z];
     case 1: return [pivotX + pivotZ - z, y, pivotZ - pivotX + x];
@@ -30,7 +30,7 @@ function rotate([x, y, z]: Position, rotation: Rotation, pivotX = 0, pivotZ = 0)
   }
 }
 
-function boxAround(a: Position, b: Position): Box {
+export function boxAround(a: Position, b: Position): Box {
   return [0, 1, 2, 3, 4, 5].map(i => (i < 3 ? Math.min : Math.max)(a[i % 3], b[i % 3])) as Box;
 }
 
@@ -38,9 +38,34 @@ const spread = (random: JavaRandom, min: number, max: number) => random.nextInt(
 const spreadIfAny = (random: JavaRandom, min: number, max: number) => (min >= max ? min : spread(random, min, max));
 const numberOr = (value: Json, other: number) => (typeof value === 'number' ? value : other);
 
-function pickWeighted<T extends { weight: number }>(random: JavaRandom, items: T[]): T {
+export function pickWeighted<T extends { weight: number }>(random: JavaRandom, items: T[]): T {
   let left = random.nextInt(items.reduce((sum, { weight }) => sum + weight, 0));
   return items.find(({ weight }) => { left -= weight; return left < 0; })!;
+}
+
+/** How a structure begins, for building it. */
+export interface StructureStart {
+  type: string;
+  json: JsonObject;
+  /** In the state Minecraft goes on building with. */
+  random: JavaRandom;
+  at: Position;
+  first?: FirstPiece;
+}
+
+/** The first piece, where that is already known from looking for the structure. */
+export interface FirstPiece {
+  /** For structures made of pools. */
+  element?: JsonObject;
+  /** For structures made of a single template. */
+  template?: string;
+  corner: Position;
+  rotation: Rotation;
+  isMirrored?: boolean;
+  /** Y that structures made of pools are laid out from. */
+  startY?: number;
+  /** All pieces of mineshafts. */
+  boxes?: Box[];
 }
 
 const STRUCTURES = new Set(`buried_treasure desert_pyramid end_city fortress igloo jigsaw jungle_temple mineshaft nether_fossil ocean_monument
@@ -103,6 +128,9 @@ export class StructureFinder {
   private readonly placements = new Map<string, Placement | null>();
   private readonly random = new JavaRandom();
   private readonly chunkFactors: [bigint, bigint];
+  private first?: FirstPiece;
+  /** Which of the ruined portals was picked last. */
+  private portal = 0;
 
   constructor(config: DimensionConfig, generator: Generator, data: StructureData, seed: bigint) {
     this.config = config;
@@ -143,6 +171,16 @@ export class StructureFinder {
         const found = this.choose(set, x, z);
         return found ? [found] : [];
       }));
+  }
+
+  /** How a structure that was found begins. */
+  begin({ id, chunkX, chunkZ }: Pick<FoundStructure, 'id' | 'chunkX' | 'chunkZ'>): StructureStart | null {
+    const json = this.data.structures[id];
+    if (!json) return null;
+    const type = withoutNamespace(json.type);
+    this.first = undefined;
+    const at = this.locate(type, json, chunkX, chunkZ);
+    return at && { type, json, random: this.random, at, first: this.first };
   }
 
   private prepare() {
@@ -372,11 +410,21 @@ export class StructureFinder {
   }
 
   /** The Y above the highest block of a column. */
-  private heightAt(x: number, z: number, withFluid: boolean): number {
+  heightAt(x: number, z: number, withFluid: boolean): number {
     const { minY, seaLevel, fluid } = this.config;
     const top = this.surface.sample(x, z, 1, 1)[0];
     const ground = top === VOID ? minY : top;
     return withFluid && fluid !== 'none' ? Math.max(ground, seaLevel) : ground;
+  }
+
+  /** Y above the highest block of each column of a chunk, or VOID: by Z, then X. */
+  heightsIn(chunkX: number, chunkZ: number): Int16Array {
+    return this.surface.sample(chunkX * 16, chunkZ * 16, 1, 16);
+  }
+
+  /** The id of a biome. */
+  biomeAt(x: number, y: number, z: number): string {
+    return this.biomes[this.sampler.at(x, y, z)];
   }
 
   /** Whether there is something at a Y of a column. */
@@ -413,8 +461,9 @@ export class StructureFinder {
       case 'stronghold': return [x, 0, z];
       case 'end_city':
       case 'woodland_mansion': {
-        const rotation = random.nextInt(4);
+        const rotation = random.nextInt(4) as Rotation;
         const y = this.lowestCorner(x + 7, z + 7, rotation === 1 || rotation === 2 ? -5 : 5, rotation >= 2 ? -5 : 5);
+        this.first = { corner: [x + 7, y, z + 7], rotation };
         return y < 60 ? null : [x + 7, y, z + 7];
       }
       case 'ocean_monument': {
@@ -447,7 +496,8 @@ export class StructureFinder {
   private locateMineshaft(random: JavaRandom, { mineshaft_type: type }: JsonObject, x: number, z: number): Position {
     const { seaLevel, minY } = this.config;
     random.nextDouble();
-    const [x0, y0, z0, x1, y1, z1] = mineshaftBounds(random, x + 2, z + 2);
+    const boxes = mineshaftPieces(random, x + 2, z + 2);
+    const [x0, y0, z0, x1, y1, z1] = boxes.reduce((all, piece) => all.map((value, i) => (i < 3 ? Math.min : Math.max)(value, piece[i])) as Box);
     const middle = (from: number, to: number) => from + ((to - from + 1) >> 1);
     let shift: number;
     if (type === 'mesa') {
@@ -459,6 +509,7 @@ export class StructureFinder {
       if (top < highest) top += random.nextInt(highest - top);
       shift = top - y1;
     }
+    this.first = { corner: [x, 50 + shift, z], rotation: 0, boxes: boxes.map(box => box.map((value, i) => (i % 3 === 1 ? value + shift : value)) as Box) };
     return [x + 8, 50 + shift, z];
   }
 
@@ -474,7 +525,8 @@ export class StructureFinder {
     const chance = numberOr(setup.air_pocket_probability, 0);
     const hasPocket = chance > 0 && (chance >= 1 || random.nextFloat() < Math.fround(chance));
     const names = random.nextFloat() < Math.fround(0.05) ? portalNames.giant : portalNames.usual;
-    const template = this.data.templates[names[random.nextInt(names.length)]];
+    this.portal = random.nextInt(names.length);
+    const template = this.data.templates[names[this.portal]];
     if (!template) return null;
     const [width, height, depth] = template.size;
     const rotation = random.nextInt(4) as Rotation;
@@ -494,6 +546,7 @@ export class StructureFinder {
     else if (placement === 'partly_buried') y = surface - height + spread(random, 2, 8);
     const corners = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([cx, cz]) => this.column(cx, cz, withFluid));
     while (y > lowest && corners.filter(isFilled => isFilled(y)).length < 3) y -= 1;
+    this.first = { template: names[this.portal], corner: [x, y, z], rotation, isMirrored };
     return [x, y, z];
   }
 
@@ -525,11 +578,12 @@ export class StructureFinder {
     const y = typeof heightmap === 'string' ? startY + this.heightAt(centreX, centreZ, !heightmap.startsWith('OCEAN_FLOOR')) : startY - offset[1];
 
     const spot: Position = [centreX, y + offset[1], centreZ];
+    // The first layer of a piece is in the ground.
+    this.first = { element, corner: [x - offset[0], y - 1 - y0, z - offset[2]], rotation, startY };
     // It only counts for later pieces there.
     if (this.data.version === '1.21.1') return spot;
     const padding = json.dimension_padding;
     const [below, above] = typeof padding === 'number' ? [padding, padding] : [numberOr(asObject(padding).bottom, 0), numberOr(asObject(padding).top, 0)];
-    // The first layer of a piece is in the ground.
     if ((below !== 0 || above !== 0) && (y - 1 < minY + below || y - 1 + y1 - y0 > minY + height - 1 - above)) return null;
     return spot;
   }
