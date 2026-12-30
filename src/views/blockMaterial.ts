@@ -18,6 +18,9 @@ const QUADS = `attribute vec4 quadPlace;
   }
   `;
 
+/** Textures there is room for at first where more follow; all graphics cards take as many. */
+const ROOM = 256;
+
 /** Materials for solid blocks and fluids, which share one texture array holding a layer per block face. */
 export class BlockMaterials {
   readonly solid: THREE.MeshLambertMaterial;
@@ -25,22 +28,47 @@ export class BlockMaterials {
   /** For shadows. */
   readonly depth = new THREE.MeshDepthMaterial();
   private readonly anisotropy: number;
+  private readonly hasHoles: boolean;
   private readonly textures: { value: THREE.DataArrayTexture };
 
-  constructor(anisotropy: number) {
+  /** With `hasHoles`, alpha counts from a half, and below there are holes. */
+  constructor(anisotropy: number, hasHoles = false) {
+    this.hasHoles = hasHoles;
     this.depth.onBeforeCompile = shader => {
       shader.vertexShader = QUADS + shader.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = quadCorner();');
     };
     this.anisotropy = Math.min(8, anisotropy);
-    this.textures = { value: this.createTexture([{ size: 1, data: new Uint8ClampedArray(4).fill(255) }], 1) };
-    this.solid = this.createMaterial({});
+    this.textures = { value: this.createTexture(new Uint8Array(4).fill(255), 1) };
+    // Buildings win where they are level with the ground.
+    this.solid = this.createMaterial(hasHoles ? { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 } : {});
     this.fluid = this.createMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0.72 });
   }
 
   /** Uses the given textures, `size` pixels a side. */
   setTextures(layers: TextureLayer[], size: number) {
     this.textures.value.dispose();
-    this.textures.value = this.createTexture(layers, size);
+    this.textures.value = this.createTexture(packLayers(layers, size), size);
+  }
+
+  /**
+   * Uses the given textures, most of which may have been there before: only those after the first `known` are new.
+   * There is room for more, so that few have to go to the graphics card.
+   */
+  addTextures(layers: TextureLayer[], known: number, size: number) {
+    const texture = this.textures.value;
+    const { data, width, depth } = texture.image as { data: Uint8Array; width: number; depth: number };
+    if (known === 0 || width !== size || layers.length > depth) {
+      const room = Math.max(ROOM, 2 ** Math.ceil(Math.log2(layers.length)));
+      const packed = new Uint8Array(room * size * size * 4);
+      packed.set(packLayers(layers, size));
+      texture.dispose();
+      this.textures.value = this.createTexture(packed, size);
+      return;
+    }
+    if (layers.length === known) return;
+    data.set(packLayers(layers.slice(known), size), known * size * size * 4);
+    for (let layer = known; layer < layers.length; layer += 1) texture.addLayerUpdate(layer);
+    texture.needsUpdate = true;
   }
 
   dispose() {
@@ -50,8 +78,8 @@ export class BlockMaterials {
     this.fluid.dispose();
   }
 
-  private createTexture(layers: TextureLayer[], size: number): THREE.DataArrayTexture {
-    const texture = new THREE.DataArrayTexture(packLayers(layers, size), size, size, layers.length);
+  private createTexture(packed: Uint8Array<ArrayBuffer>, size: number): THREE.DataArrayTexture {
+    const texture = new THREE.DataArrayTexture(packed, size, size, packed.length / (size * size * 4));
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.magFilter = THREE.NearestFilter;
@@ -64,6 +92,8 @@ export class BlockMaterials {
 
   private createMaterial(parameters: THREE.MeshLambertMaterialParameters): THREE.MeshLambertMaterial {
     const material = new THREE.MeshLambertMaterial(parameters);
+    // Both kinds have the same function, but not the same shader.
+    material.customProgramCacheKey = () => `blocks ${this.hasHoles}`;
     material.onBeforeCompile = shader => {
       shader.uniforms.blockTextures = this.textures;
       // Texture coordinates come from the position: one repeat per block.
@@ -74,7 +104,7 @@ export class BlockMaterials {
         ${shader.vertexShader}`
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = QUAD_NORMALS[int(quadColor.a + 0.5)];')
         .replace('#include <begin_vertex>', `vec3 transformed = quadCorner();
-        vec3 blockPlace = transformed * vec3(modelMatrix[0][0], 1.0, modelMatrix[2][2]);
+        vec3 blockPlace = transformed * vec3(modelMatrix[0][0], modelMatrix[1][1], modelMatrix[2][2]);
         vBlockUv = abs(objectNormal.y) > 0.5 ? blockPlace.xz : abs(objectNormal.x) > 0.5 ? vec2(blockPlace.z, -blockPlace.y) : vec2(blockPlace.x, -blockPlace.y);
         vTextureLayer = quadSize.y;
         vTint = quadColor.rgb / 255.0;`)
@@ -88,6 +118,7 @@ export class BlockMaterials {
         ${shader.fragmentShader}`.replace(
         '#include <color_fragment>',
         `vec4 blockColor = texture(blockTextures, vec3(vBlockUv, floor(vTextureLayer + 0.5)));
+        ${this.hasHoles ? 'if (blockColor.a < 0.25) discard;\nblockColor.a = clamp(blockColor.a * 2.0 - 1.0, 0.0, 1.0);' : ''}
         diffuseColor.rgb *= blockColor.rgb * mix(vec3(1.0), vTint, blockColor.a);`,
       );
     };

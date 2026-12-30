@@ -56,7 +56,7 @@ const FILE_PATTERN =
   /^data\/([^/]+)\/(?:worldgen\/(noise|noise_settings|density_function|biome|placed_feature|configured_feature|configured_carver|feature|carver|material_rule|material_condition|multi_noise_biome_source_parameter_list|world_preset)|(dimension|dimension_type))\/(.+)\.json$/;
 
 export const STRUCTURE_PATTERN =
-  /^data\/[^/]+\/(?:worldgen\/(?:structure|structure_set|template_pool)\/.+\.json|tags\/worldgen\/biome\/.+\.json|structure\/.+\.nbt)$/;
+  /^data\/[^/]+\/(?:worldgen\/(?:structure|structure_set|template_pool|processor_list)\/.+\.json|tags\/worldgen\/biome\/.+\.json|structure\/.+\.nbt)$/;
 
 /** Files for libraries that change the world while the game starts. */
 const MODIFIER_PATTERN = /^data\/[^/]+\/(lithostitched\/worldgen_modifier|(?:neo)?forge\/biome_modifier)\/.+\.json$/;

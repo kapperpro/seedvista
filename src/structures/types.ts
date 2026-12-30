@@ -14,6 +14,9 @@ export interface Marker {
   id: string;
   name: string;
   group: string;
+  /** The chunk it starts in. */
+  chunkX: number;
+  chunkZ: number;
   x: number;
   /** Rough height, only good enough for the underworld. */
   y: number;

@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { PARTS, type Building } from '../buildings/types.ts';
 import type { TextureLayer } from '../assets/blocks.ts';
-import { structureIcon } from '../structures/icons.ts';
+import { onIconsChange, structureIcon } from '../structures/icons.ts';
 import type { Marker } from '../structures/types.ts';
 import { themeFor, type Theme } from '../worldgen/palette.ts';
 import { VOID } from '../worldgen/SurfaceFinder.ts';
 import { TILE_SAMPLES, tileKey, type QuadData, type TileJob, type TileResult, type World } from '../worldgen/types.ts';
 import { BlockMaterials } from './blockMaterial.ts';
-import { ICON_SIZE, iconSpacing, MovementKeys, preventAutoscroll, takeFocus, type Area, type Point, type TerrainViewer, type ViewEvents, type ViewOptions } from './types.ts';
+import { ICON_SIZE, iconSpacing, MovementKeys, preventAutoscroll, takeFocus, type Area, type BuildingArea, type Point, type TerrainViewer, type ViewEvents, type ViewOptions } from './types.ts';
 
 /** Largest tiles: every 1024th column, 65536 blocks a side. */
 const MAX_LEVEL = 10;
@@ -47,8 +48,12 @@ const FAST_FRAME = 12;
 /** Icons in 3D are smaller than on the map and let the terrain shine through. */
 const ICON_SIZE_3D = ICON_SIZE * 0.87;
 const ICON_OPACITY = 0.75;
-/** How far above the ground the icons of structures float, in blocks. */
-const ICON_HEIGHT = 14;
+/** How far above a building its icon floats, in blocks, and how far above the ground while that is not there. */
+const ICON_HEIGHT = 2;
+const ICON_HEIGHT_ALONE = 6;
+/** How far away there are buildings, in blocks, and how many. */
+const BUILDING_REACH = 1500;
+const MAX_BUILDINGS = 60;
 /** Seen from the side, structures crowd together, so they are only shown this many times as far as they are apart. */
 const MIN_ICON_REACH = 6;
 const MAX_ICON_REACH = 16;
@@ -141,18 +146,27 @@ export class View3D implements TerrainViewer {
   private arrived: TileResult[] = [];
   private isLoading = false;
 
+  private readonly buildingMaterials: BlockMaterials;
+  /** Buildings of structures, which move along with the scene's origin. */
+  private readonly buildings = new THREE.Group();
+  private readonly buildingMeshes = new Map<Building, THREE.Mesh>();
+  private buildingOf = new Map<Marker, Building>();
+
   /** Icons of structures, which move along with the scene's origin. */
   private readonly icons = new THREE.Group();
   private readonly iconMaterials = new Map<HTMLCanvasElement, THREE.SpriteMaterial>();
   private shownIcons: Icon[] = [];
   private icon: Icon | null = null;
   private iconsChanged = false;
+  private readonly forgetIcons: () => void;
 
   private pointerMoved = false;
   private needsRender = true;
   private isDisposed = false;
   private tilesChanged = false;
   private lastShown = 0;
+  private buildingLayers: TextureLayer[] = [];
+  private knownLayers = 0;
   private shadowsChanged = false;
   private lastShadows = 0;
   /** Lowered where even the least detail is too much. */
@@ -191,6 +205,7 @@ export class View3D implements TerrainViewer {
     this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
     this.materials = new BlockMaterials(this.renderer.capabilities.getMaxAnisotropy());
+    this.buildingMaterials = new BlockMaterials(this.renderer.capabilities.getMaxAnisotropy(), true);
 
     this.sun.castShadow = true;
     const { shadow } = this.sun;
@@ -200,9 +215,10 @@ export class View3D implements TerrainViewer {
     shadow.camera.near = 1;
     shadow.camera.far = 2000;
     shadow.normalBias = 0.4;
-    this.scene.add(this.sky, this.sun, this.sun.target, this.icons);
+    this.scene.add(this.sky, this.sun, this.sun.target, this.buildings, this.icons);
 
     this.keys = new MovementKeys(this.invalidate);
+    this.forgetIcons = onIconsChange(() => this.renewIcons());
 
     this.ping.style.cssText = 'position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border:4px solid #34d399;border-radius:50%;pointer-events:none;opacity:0;box-shadow:0 0 0 2px #0f172a, inset 0 0 0 2px #0f172a';
     container.appendChild(this.ping);
@@ -347,6 +363,7 @@ export class View3D implements TerrainViewer {
       old.delete(marker);
       if (known) return known;
       const sprite = new THREE.Sprite(this.iconMaterial(marker.id));
+      sprite.center.set(0.5, 0);
       sprite.position.set(marker.x + 0.5, marker.y, marker.z + 0.5);
       this.icons.add(sprite);
       return { marker, sprite };
@@ -356,6 +373,48 @@ export class View3D implements TerrainViewer {
       if (icon === this.icon) this.setIcon(null);
     }
     this.iconsChanged = true;
+    this.invalidate();
+  }
+
+  buildingArea(): BuildingArea | null {
+    if (this.altitude > BUILDING_REACH) return null;
+    const { x, z } = this.worldCamera;
+    return { x, z, reachX: BUILDING_REACH, reachZ: BUILDING_REACH, limit: MAX_BUILDINGS, layer: this.options.layer };
+  }
+
+  setBuildings(buildings: Map<Marker, Building>) {
+    if (buildings.size === 0 && this.buildingOf.size === 0) return;
+    this.buildingOf = buildings;
+    const shown = new Set(buildings.values());
+    for (const [building, mesh] of this.buildingMeshes) {
+      if (shown.has(building)) continue;
+      this.buildings.remove(mesh);
+      this.disposeMesh(mesh);
+      this.buildingMeshes.delete(building);
+      this.shadowsChanged = true;
+    }
+    for (const building of shown) {
+      if (this.buildingMeshes.has(building)) continue;
+      const { x, y, z, quads, middle, reach } = building;
+      const mesh = this.createMesh(quads, 0, 1, this.buildingMaterials.solid);
+      mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...middle).multiplyScalar(PARTS), reach * PARTS);
+      mesh.scale.setScalar(1 / PARTS);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.buildings.add(mesh);
+      this.buildingMeshes.set(building, mesh);
+      this.shadowsChanged = true;
+    }
+    this.iconsChanged = true;
+    this.invalidate();
+  }
+
+  setBuildingTextures(layers: TextureLayer[]) {
+    // Textures are only ever added to a list; other structures come with a new one.
+    const known = layers === this.buildingLayers ? this.knownLayers : 0;
+    if (layers.length > 0) this.buildingMaterials.addTextures(layers, known, PARTS);
+    this.buildingLayers = layers;
+    this.knownLayers = layers.length;
     this.invalidate();
   }
 
@@ -372,15 +431,35 @@ export class View3D implements TerrainViewer {
     return material;
   }
 
-  /** Puts icons above the ground as far as it is known, at their size on screen. */
+  private disposeIconMaterials() {
+    for (const material of this.iconMaterials.values()) {
+      material.map?.dispose();
+      material.dispose();
+    }
+    this.iconMaterials.clear();
+  }
+
+  /** Icons look different from before. */
+  private renewIcons() {
+    this.disposeIconMaterials();
+    for (const { marker, sprite } of this.shownIcons) sprite.material = this.iconMaterial(marker.id);
+    this.invalidate();
+  }
+
+  /** Puts icons right above their buildings, or above the ground as far as it is known, at their size on screen. */
   private placeIcons() {
     this.icons.position.set(-this.originX, 0, -this.originZ);
+    this.buildings.position.copy(this.icons.position);
     if (this.iconsChanged) {
       this.iconsChanged = false;
       const isInside = this.world?.config.hasCeiling;
       for (const { marker, sprite } of this.shownIcons) {
+        const building = this.buildingOf.get(marker);
         const ground = isInside ? NaN : this.heightAt(marker.x, marker.z);
-        sprite.position.y = (Number.isNaN(ground) ? marker.y : Math.max(ground, this.fluidY)) + ICON_HEIGHT;
+        const surface = Number.isNaN(ground) ? marker.y : Math.max(ground, this.fluidY);
+        // Those below the ground have their icon right above it.
+        if (building) sprite.position.y = (building.top === null ? surface : isInside ? building.top : Math.max(surface, building.top)) + ICON_HEIGHT;
+        else sprite.position.y = surface + ICON_HEIGHT_ALONE;
       }
     }
     const size = (ICON_SIZE_3D * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.container.clientHeight);
@@ -405,6 +484,8 @@ export class View3D implements TerrainViewer {
       const distance = place.distanceTo(this.camera.position);
       if (distance >= nearest) continue;
       place.project(this.camera);
+      // Icons stand on their position.
+      place.y += (icon.sprite.scale.y / 2) / Math.tan((this.camera.fov * Math.PI) / 360);
       if (Math.abs(place.z) > 1) continue;
       if (Math.abs(place.x - this.pointer.x) * clientWidth > ICON_SIZE_3D || Math.abs(place.y - this.pointer.y) * clientHeight > ICON_SIZE_3D) continue;
       best = icon;
@@ -422,12 +503,12 @@ export class View3D implements TerrainViewer {
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
     this.keys.dispose();
+    this.forgetIcons();
     this.tiles.forEach(tile => this.disposeTile(tile));
-    for (const material of this.iconMaterials.values()) {
-      material.map?.dispose();
-      material.dispose();
-    }
+    this.disposeIconMaterials();
+    this.buildingMeshes.forEach(mesh => this.disposeMesh(mesh));
     this.materials.dispose();
+    this.buildingMaterials.dispose();
     this.sun.dispose();
     this.renderer.dispose();
     if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
@@ -463,11 +544,15 @@ export class View3D implements TerrainViewer {
   private disposeTile({ meshes }: Tile) {
     for (const mesh of meshes) {
       this.scene.remove(mesh);
-      // These are shared, so they must survive the geometry.
-      mesh.geometry.setIndex(null);
-      mesh.geometry.deleteAttribute('position');
-      mesh.geometry.dispose();
+      this.disposeMesh(mesh);
     }
+  }
+
+  private disposeMesh({ geometry }: THREE.Mesh) {
+    // These are shared, so they must survive the geometry.
+    geometry.setIndex(null);
+    geometry.deleteAttribute('position');
+    geometry.dispose();
   }
 
   private get center(): Point {

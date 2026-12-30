@@ -1,10 +1,11 @@
 import type { TextureLayer } from '../assets/blocks.ts';
-import { structureIcon } from '../structures/icons.ts';
+import { onIconsChange, structureIcon } from '../structures/icons.ts';
 import type { Marker } from '../structures/types.ts';
 import { themeFor } from '../worldgen/palette.ts';
 import { VOID } from '../worldgen/SurfaceFinder.ts';
 import { TILE_SAMPLES, tileKey, type TileJob, type TileResult, type World } from '../worldgen/types.ts';
-import { ICON_SIZE, iconSpacing, MovementKeys, preventAutoscroll, takeFocus, type Area, type Point, type TerrainViewer, type ViewEvents, type ViewOptions } from './types.ts';
+import type { Building } from '../buildings/types.ts';
+import { ICON_SIZE, iconSpacing, MovementKeys, preventAutoscroll, takeFocus, type Area, type BuildingArea, type Point, type TerrainViewer, type ViewEvents, type ViewOptions } from './types.ts';
 
 const N = TILE_SAMPLES;
 /** Screen pixels per block. */
@@ -16,6 +17,12 @@ const MARGIN_BLOCKS = 32;
 const MAX_TILES = 4000;
 /** Tiles this many levels coarser are generated first, as a preview. */
 const PREVIEW_LEVELS = 2;
+/** From this many pixels per block on, there are buildings, and also those below the ground. */
+const BUILDING_SCALE = 0.35;
+const HIDDEN_BUILDING_SCALE = 0.9;
+const MAX_BUILDINGS = 120;
+/** Buildings reach this far from where they are said to be, in blocks. */
+const BUILDING_REACH = 128;
 
 interface Tile {
   image: HTMLCanvasElement;
@@ -36,6 +43,9 @@ export class MapView implements TerrainViewer {
   private readonly pointers = new Map<number, { x: number; y: number }>();
 
   private markers: Marker[] = [];
+  private buildings = new Map<Marker, Building>();
+  /** Buildings from above. */
+  private readonly plans = new Map<Building, HTMLCanvasElement>();
   private marker: Marker | null = null;
   private world: World | null = null;
   private layer: number | null;
@@ -49,6 +59,7 @@ export class MapView implements TerrainViewer {
   private requested = '';
   private maxTiles = MAX_TILES;
   private needsDraw = true;
+  private readonly forgetIcons: () => void;
   private frame = 0;
   private lastTime = 0;
 
@@ -62,6 +73,7 @@ export class MapView implements TerrainViewer {
     this.canvas.style.cssText = 'display:block;width:100%;height:100%;cursor:grab';
     container.appendChild(this.canvas);
     this.keys = new MovementKeys(this.invalidate);
+    this.forgetIcons = onIconsChange(this.invalidate);
 
     this.canvas.addEventListener('pointerdown', this.handleDown);
     this.canvas.addEventListener('pointermove', this.handleMove);
@@ -130,6 +142,34 @@ export class MapView implements TerrainViewer {
     this.invalidate();
   }
 
+  buildingArea(): BuildingArea | null {
+    if (this.scale < BUILDING_SCALE) return null;
+    const reach = (size: number) => size / 2 / this.scale + BUILDING_REACH;
+    return { x: this.x, z: this.z, reachX: reach(this.width), reachZ: reach(this.height), limit: MAX_BUILDINGS, layer: this.layer };
+  }
+
+  setBuildings(buildings: Map<Marker, Building>) {
+    if (buildings.size === 0 && this.buildings.size === 0) return;
+    this.buildings = buildings;
+    const shown = new Set(buildings.values());
+    for (const building of this.plans.keys()) if (!shown.has(building)) this.plans.delete(building);
+    for (const building of shown) {
+      const { plan } = building;
+      if (!plan || this.plans.has(building)) continue;
+      const image = document.createElement('canvas');
+      image.width = plan.width;
+      image.height = plan.depth;
+      image.getContext('2d')!.putImageData(new ImageData(plan.pixels, plan.width, plan.depth), 0, 0);
+      this.plans.set(building, image);
+    }
+    this.reportHover();
+    this.invalidate();
+  }
+
+  setBuildingTextures(_layers: TextureLayer[]) {
+    // Neither do buildings have any here.
+  }
+
   getStats() {
     return { tiles: this.tiles.size };
   }
@@ -138,6 +178,7 @@ export class MapView implements TerrainViewer {
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
     this.keys.dispose();
+    this.forgetIcons();
     this.canvas.remove();
   }
 
@@ -255,6 +296,13 @@ export class MapView implements TerrainViewer {
       }
       drawTile(job, 2);
     }
+    for (const building of this.buildings.values()) {
+      const image = this.plans.get(building);
+      if (!image || !building.plan || (building.top === null && this.scale < HIDDEN_BUILDING_SCALE)) continue;
+      const { x, z, width, depth } = building.plan;
+      const [x0, y0] = [toScreenX(x), toScreenY(z)];
+      context.drawImage(image, x0, y0, toScreenX(x + width) - x0, toScreenY(z + depth) - y0);
+    }
     this.drawMarkers(ratio);
   }
 
@@ -263,11 +311,16 @@ export class MapView implements TerrainViewer {
     context.imageSmoothingEnabled = true;
     const draw = (marker: Marker, size: number) => {
       const x = Math.round(((marker.x + 0.5 - this.x) * this.scale + (this.width - size) / 2) * ratio) / ratio;
-      const y = Math.round(((marker.z + 0.5 - this.z) * this.scale + (this.height - size) / 2) * ratio) / ratio;
+      const y = Math.round(((marker.z + 0.5 - this.z) * this.scale + this.height / 2 - size / 2 - this.lift(marker)) * ratio) / ratio;
       context.drawImage(structureIcon(marker.id, Math.max(2, Math.round(2 * ratio))), x, y, size, size);
     };
     for (const marker of this.markers) if (marker !== this.marker) draw(marker, ICON_SIZE);
     if (this.marker) draw(this.marker, ICON_SIZE * 1.4);
+  }
+
+  /** Icons are somewhat above the place they stand for, once that can be seen, in pixels. */
+  private lift(marker: Marker): number {
+    return this.buildings.has(marker) ? Math.min(ICON_SIZE, 4 * this.scale) + ICON_SIZE / 2 : 0;
   }
 
   /** The icon drawn at a place on screen. */
@@ -277,7 +330,7 @@ export class MapView implements TerrainViewer {
     // The last one drawn is on top.
     for (let i = this.markers.length - 1; i >= 0; i -= 1) {
       const marker = this.markers[i];
-      if (Math.abs(marker.x + 0.5 - x) <= reach && Math.abs(marker.z + 0.5 - z) <= reach) return marker;
+      if (Math.abs(marker.x + 0.5 - x) <= reach && Math.abs(marker.z + 0.5 - this.lift(marker) / this.scale - z) <= reach) return marker;
     }
     return null;
   }
