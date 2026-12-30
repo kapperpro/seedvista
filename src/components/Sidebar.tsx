@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { IS_WEBSITE } from '../target.ts';
+import { IS_PHONE, IS_WEBSITE } from '../target.ts';
 import { About } from './About.tsx';
 import icon from '../icon.png';
 import type { EngineState } from '../useEngine.ts';
@@ -202,9 +202,14 @@ export function Sidebar(props: Props) {
         </form>
         <p className="mt-3 text-xs text-slate-400">
           {mode === '3d'
-            ? 'Drag with the left button to look around, with the right one to move. Or fly like a spectator: WASD, space up, shift down. Scroll to fly to the pointer.'
-            : 'Drag or WASD to move, scroll to zoom.'}
+            ? 'Drag with the left button to look around, with the right one to move. Or fly like a spectator: WASD, space up, shift down, Ctrl to sprint. Scroll to fly to the pointer.'
+            : IS_PHONE ? 'Drag to move, pinch to zoom. The 3D view needs a computer.' : 'Drag or WASD to move, scroll to zoom.'}
         </p>
+        {mode === '3d' && IS_WEBSITE && (
+          <p className="mt-2 text-xs text-slate-400">
+            Press Ctrl after W: browsers close the tab with Ctrl+W, except in full screen (F11).
+          </p>
+        )}
       </Section>
 
       <Section title="Structures">
