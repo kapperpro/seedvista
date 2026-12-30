@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Sidebar, type Settings } from './components/Sidebar.tsx';
+import { Sidebar, SPEEDS, type Settings } from './components/Sidebar.tsx';
 import { TerrainView, type ViewMode } from './components/TerrainView.tsx';
 import { Assets } from './assets/assets.ts';
 import { loadScenery, type Scenery } from './assets/world.ts';
@@ -19,6 +19,9 @@ import { loadVanilla } from './worldgen/vanilla.ts';
 import { DEFAULT_VERSION, type VersionChoice, type VersionId } from './worldgen/versions.ts';
 
 const DEFAULT_DIMENSION = 'minecraft:overworld';
+
+/** The flying speed the user chose last time, or null for automatic. */
+const readSpeed = () => SPEEDS.find(speed => String(speed) === localStorage.getItem('speed')) ?? null;
 
 /** The structures the user switched off last time. */
 function readHidden(): { all: boolean; groups: Set<string> } {
@@ -40,6 +43,7 @@ export function App() {
     radius: null,
     detail: null,
     isSolid: true,
+    speed: readSpeed(),
     showStats: localStorage.getItem('showStats') !== 'no',
     layer: null,
     textureSize: 8,
@@ -199,10 +203,10 @@ export function App() {
   }, [structures, isCurrent, scenery, structureData, packs, version]);
   const [autoRadius, setAutoRadius] = useState(0);
 
-  const { x, z, radius, detail, isSolid, jumps } = settings;
+  const { x, z, radius, detail, isSolid, speed, jumps } = settings;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- "Go" jumps back even when X and Z are unchanged
   const jump = useMemo(() => ({ x, z }), [x, z, jumps]);
-  const options = useMemo(() => ({ radius: radius && radius * 16, detail, isSolid, layer }), [radius, detail, isSolid, layer]);
+  const options = useMemo(() => ({ radius: radius && radius * 16, detail, isSolid, speed, layer }), [radius, detail, isSolid, speed, layer]);
 
   const changeSettings = useCallback(
     (patch: Partial<Settings>) => setSettings(current => ({
@@ -216,6 +220,7 @@ export function App() {
 
   const { showStats } = settings;
   useEffect(() => localStorage.setItem('showStats', showStats ? 'yes' : 'no'), [showStats]);
+  useEffect(() => localStorage.setItem('speed', String(speed ?? 'auto')), [speed]);
   useEffect(() => {
     const toggle = (event: KeyboardEvent) => {
       if (event.code !== 'F3') return;
