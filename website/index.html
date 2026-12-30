@@ -12,6 +12,7 @@
 <link rel="icon" type="image/png" href="img/icon.png">
 <link rel="preload" as="image" href="img/hero.webp" imagesrcset="img/hero-1400.webp 1400w, img/hero.webp 2400w" imagesizes="max(100vw, 50rem)">
 <link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js')</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -21,6 +22,7 @@
     <a class="brand" href="#top"><img src="img/icon.png" alt="" width="36" height="36">SeedVista</a>
     <ul>
       <li><a href="#zoom">Map</a></li>
+      <li><a href="#structures">Structures</a></li>
       <li><a href="#dimensions">Dimensions</a></li>
       <li><a href="#packs">Mods</a></li>
       <li><a href="https://github.com/kapperpro/seedvista">GitHub</a></li>
@@ -42,15 +44,20 @@
 <main id="main">
   <section class="app">
     <div class="wrap">
-      <h2>Type a seed, start flying</h2>
-      <p class="lead">Move with WASD and look around with the mouse, as in spectator mode. Vanilla terrain is calculated mostly on your graphics card, so you can fly straight on while it loads.</p>
-      <figure>
-        <img src="img/app.webp" srcset="img/app-1200.webp 1200w, img/app.webp 1920w" sizes="(max-width: 52rem) 44rem, min(100vw - 2.5rem, 74rem)" width="1920" height="1080" loading="lazy" alt="The app: settings for version, seed, dimension and position on the left, a desert with rivers and structure icons in 3D on the right">
+      <h2 class="reveal">Type a seed, start flying</h2>
+      <p class="lead reveal">Move with WASD and look around with the mouse, as in spectator mode. Vanilla terrain is calculated mostly on your graphics card, so you can fly straight on while it loads.</p>
+      <figure class="screens reveal" id="screens">
+        <img class="on" src="img/app-3d.webp" srcset="img/app-3d-1200.webp 1200w, img/app-3d.webp 1920w" sizes="(max-width: 52rem) 44rem, min(100vw - 2.5rem, 74rem)" width="1920" height="1080" loading="lazy" alt="The app in 3D: settings for version, seed, dimension and position on the left, a village by a lake on the right">
+        <img src="img/app-2d.webp" srcset="img/app-2d-1200.webp 1200w, img/app-2d.webp 1920w" sizes="(max-width: 52rem) 44rem, min(100vw - 2.5rem, 74rem)" width="1920" height="1080" loading="lazy" alt="The app with the 2D map of the same village, its paths and fields seen from above">
       </figure>
-      <dl class="facts">
+      <div class="switch" role="group" aria-label="Show the picture of">
+        <button type="button" aria-pressed="true">3D view</button>
+        <button type="button" aria-pressed="false">2D map</button>
+      </div>
+      <dl class="facts reveal">
         <div><dt>Real blocks</dt><dd>Biomes, trees, caves and the game’s own block textures.</dd></div>
         <div><dt>Any place</dt><dd>Enter coordinates and jump there. Point at the ground to read the biome.</dd></div>
-        <div><dt>Structures</dt><dd>Villages, strongholds, mansions and more, built where Minecraft puts them, with icons you can filter.</dd></div>
+        <div><dt>Structures</dt><dd>Villages, strongholds, mansions and more, where Minecraft puts them, with icons you can filter.</dd></div>
         <div><dt>Four versions</dt><dd>Minecraft Java Edition 1.21.1, 26.2, 26.3 and 26.4.1.</dd></div>
       </dl>
     </div>
@@ -58,52 +65,89 @@
 
   <section class="zoom" id="zoom">
     <div class="wrap split">
-      <div>
+      <div class="reveal">
         <h2>The same mountain, from further and further up</h2>
         <p>Switch to the 2D map and scroll. This is the snow ring from the top of the page.</p>
+        <p class="scale"><strong id="blocks">800</strong> blocks across</p>
         <label class="range">
           <span>Zoom out</span>
-          <input id="range" type="range" min="0" max="3" step="1" value="0" aria-describedby="scale">
+          <input id="range" type="range" min="0" max="6" step="0.01" value="0" aria-valuetext="800 blocks across">
         </label>
-        <p class="scale" id="scale" aria-live="polite"><strong>800</strong> blocks across</p>
       </div>
-      <figure class="map" id="map">
-        <img src="img/zoom1.webp" width="720" height="720" loading="lazy" alt="2D map of the snow ring, 800 blocks across" class="on">
-        <img data-src="img/zoom2.webp" width="720" height="720" alt="2D map, 2,600 blocks across">
-        <img data-src="img/zoom3.webp" width="720" height="720" alt="2D map, 8,700 blocks across">
-        <img data-src="img/zoom4.webp" width="720" height="720" alt="2D map, 29,000 blocks across">
+      <figure class="map reveal" id="map">
+        <img src="img/map0.webp" width="880" height="880" loading="lazy" alt="2D map of the snow ring from the top of the page, which can be zoomed out">
+        <img data-src="img/map1.webp" width="880" height="880" alt="">
+        <img data-src="img/map2.webp" width="880" height="880" alt="">
+        <img data-src="img/map3.webp" width="880" height="880" alt="">
+        <img data-src="img/map4.webp" width="880" height="880" alt="">
+        <img data-src="img/map5.webp" width="880" height="880" alt="">
+        <img data-src="img/map6.webp" width="880" height="880" alt="">
       </figure>
     </div>
   </section>
 
-  <section class="cut">
+  <section class="structures" id="structures">
     <div class="wrap">
-      <h2>Slice it open</h2>
-      <p class="lead">Pick a height and everything above it is gone. Here the mountains end at Y 82, with the caves inside them laid bare.</p>
+      <h2 class="reveal">Find the village before you spawn</h2>
+      <p class="lead reveal">Villages, mansions, temples and End cities stand where Minecraft puts them. Each kind has an icon that you can switch on and off.</p>
+      <div class="gallery">
+        <figure class="wide reveal"><img src="img/village.webp" width="1400" height="875" loading="lazy" alt="A plains village with houses, fields and a stone church by a lake"><figcaption>Village</figcaption></figure>
+        <figure class="reveal"><img src="img/end-city.webp" width="900" height="900" loading="lazy" alt="A purple tower with side buildings on an island in the End, with a ship behind it"><figcaption>End city</figcaption></figure>
+        <figure class="reveal"><img src="img/mansion.webp" width="900" height="675" loading="lazy" alt="A large mansion with a dark roof in the middle of a forest"><figcaption>Woodland mansion</figcaption></figure>
+        <figure class="reveal"><img src="img/outpost.webp" width="900" height="675" loading="lazy" alt="A watchtower with tents and cages around it"><figcaption>Pillager outpost</figcaption></figure>
+        <figure class="reveal"><img src="img/desert.webp" width="900" height="675" loading="lazy" alt="A sandstone pyramid on a beach"><figcaption>Desert pyramid</figcaption></figure>
+      </div>
+      <div class="concept reveal">
+        <h3>A concept, not a copy</h3>
+        <p>SeedVista gives you a quick idea of a world. Structures and features such as trees are simplified and do not match the game block by block. That makes them quick to build, and new Minecraft versions easier to support.</p>
+      </div>
     </div>
-    <img src="img/layer.webp" srcset="img/layer-900.webp 900w, img/layer.webp 1600w" sizes="max(100vw, 50rem)" width="1600" height="1080" loading="lazy" alt="The same landscape cut flat at height 82, showing bare stone and cave openings">
+  </section>
+
+  <section class="cut" id="cut">
+    <div class="stage">
+      <div class="panel">
+        <h2>Slice it open</h2>
+        <p>Pick a height and everything above it is gone. What is buried shows up on the map as you get close to it.</p>
+        <p class="height" id="height">Uncut</p>
+        <p class="found" id="found">The coast below the snow ring</p>
+        <label class="range">
+          <span>Cut deeper</span>
+          <input id="depth" type="range" min="0" max="6" step="0.01" value="0" aria-valuetext="Uncut">
+        </label>
+      </div>
+      <figure class="layers" id="layers">
+        <img src="img/cut0.webp" srcset="img/cut0-900.webp 900w, img/cut0.webp 1600w" sizes="(max-width: 52rem) 100vw, 75vw" width="1600" height="1000" loading="lazy" alt="Map of a coast with snowy mountains, which can be cut open downwards: mineshafts, trial chambers and an ancient city appear">
+        <img data-src="img/cut1.webp" data-srcset="img/cut1-900.webp 900w, img/cut1.webp 1600w" sizes="(max-width: 52rem) 100vw, 75vw" width="1600" height="1000" alt="">
+        <img data-src="img/cut2.webp" data-srcset="img/cut2-900.webp 900w, img/cut2.webp 1600w" sizes="(max-width: 52rem) 100vw, 75vw" width="1600" height="1000" alt="">
+        <img data-src="img/cut3.webp" data-srcset="img/cut3-900.webp 900w, img/cut3.webp 1600w" sizes="(max-width: 52rem) 100vw, 75vw" width="1600" height="1000" alt="">
+        <img data-src="img/cut4.webp" data-srcset="img/cut4-900.webp 900w, img/cut4.webp 1600w" sizes="(max-width: 52rem) 100vw, 75vw" width="1600" height="1000" alt="">
+        <img data-src="img/cut5.webp" data-srcset="img/cut5-900.webp 900w, img/cut5.webp 1600w" sizes="(max-width: 52rem) 100vw, 75vw" width="1600" height="1000" alt="">
+        <img data-src="img/cut6.webp" data-srcset="img/cut6-900.webp 900w, img/cut6.webp 1600w" sizes="(max-width: 52rem) 100vw, 75vw" width="1600" height="1000" alt="">
+      </figure>
+    </div>
   </section>
 
   <div id="dimensions">
     <section class="dim nether">
       <img src="img/nether.webp" srcset="img/nether-900.webp 900w, img/nether.webp 1600w" sizes="max(100vw, 50rem)" width="1600" height="1080" loading="lazy" alt="A basalt delta in the Nether with dark columns and pools of lava">
-      <div class="wrap"><h2>The Nether, without its roof</h2><p>Look down on basalt deltas, forests and lava seas.</p></div>
+      <div class="wrap reveal"><h2>The Nether, without its roof</h2><p>Look down on basalt deltas, forests and lava seas.</p></div>
     </section>
     <section class="dim end">
       <img src="img/end.webp" srcset="img/end-900.webp 900w, img/end.webp 1600w" sizes="max(100vw, 50rem)" width="1600" height="1080" loading="lazy" alt="The main island of the End with its obsidian pillars">
-      <div class="wrap"><h2>The End, pillars included</h2><p>The towers stand where your seed puts them, around the fountain in the middle.</p></div>
+      <div class="wrap reveal"><h2>The End, pillars included</h2><p>The towers stand where your seed puts them, around the fountain in the middle.</p></div>
     </section>
   </div>
 
   <section class="packs" id="packs">
     <div class="wrap split">
-      <div>
+      <div class="reveal">
         <h2>Bring your datapacks and mods</h2>
         <p>Drop a <code>.zip</code> or <code>.jar</code> into SeedVista and the world changes with it. Your files stay on your computer. Dimensions added by a datapack appear in the list by themselves.</p>
         <p>Fabric mods that generate terrain with their own code, such as Big Globe, need the Windows app. It runs them in a hidden Minecraft server on your computer. This works in 1.21.1 with Java 21 and in 26.2 with Java 25.</p>
         <p>If something cannot be shown as in the game, SeedVista tells you.</p>
       </div>
-      <table>
+      <table class="reveal">
         <caption>Controls in 3D</caption>
         <tbody>
           <tr><th scope="row"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></th><td>Fly</td></tr>
@@ -113,6 +157,7 @@
           <tr><th scope="row">Scroll</th><td>Fly to the pointer</td></tr>
           <tr><th scope="row"><kbd>F3</kbd></th><td>FPS display</td></tr>
           <tr><th scope="row"><kbd>F11</kbd></th><td>Full screen</td></tr>
+          <tr><td colspan="2">In the browser, shortcuts such as <kbd>Ctrl</kbd> <kbd>S</kbd> do nothing while you fly.</td></tr>
         </tbody>
       </table>
     </div>
@@ -126,10 +171,10 @@
         <a class="button light" href="https://github.com/kapperpro/seedvista/releases/download/v0.0.1-alpha.1/seedvista.Setup.v0.0.1-alpha.1.exe">Download for Windows</a>
         <a href="https://github.com/kapperpro/seedvista/releases">All versions</a>
       </p>
-      <div class="notes">
+      <div class="notes reveal">
         <div><h3>What you need</h3><p>In the browser: a computer with a current version of Chrome or Edge. As an app: Windows 10 or 11, 64-bit, without administrator rights. Both need an internet connection and are fastest with a graphics card that supports WebGPU.</p></div>
         <div><h3>If Windows warns you</h3><p>The installer is not signed yet, so Windows may call the publisher unknown. Choose “More info”, then “Run anyway”.</p></div>
-        <div><h3>What is missing</h3><p>This is an early alpha. Some structures, such as mansions and monuments, are simplified. Underground water and lava pockets are missing. Forge and NeoForge mods do not run. <a href="https://github.com/kapperpro/seedvista/issues">Report a bug</a></p></div>
+        <div><h3>What is missing</h3><p>This is an early alpha. Structures and features such as trees are a simplified concept, not a 1:1 copy of the game. Underground water and lava pockets are missing. Forge and NeoForge mods do not run. <a href="https://github.com/kapperpro/seedvista/issues">Report a bug</a></p></div>
       </div>
     </div>
   </section>
