@@ -977,8 +977,8 @@ export class View3D implements TerrainViewer {
       -Math.cos(this.yaw) * direction.forward - Math.sin(this.yaw) * direction.right,
     ).normalize();
     // Like in Minecraft, only faster from high above and the longer it goes on.
-    const speed = Math.max(24, this.altitude * 0.9) * (1 + Math.min(2, Math.max(0, this.heldFor - 0.8))) * (this.keys.isSprinting ? SPRINT : 1);
-    this.moveBy(step.multiplyScalar(speed * seconds));
+    const speed = this.options.speed ?? Math.max(24, this.altitude * 0.9) * (1 + Math.min(2, Math.max(0, this.heldFor - 0.8)));
+    this.moveBy(step.multiplyScalar(speed * (this.keys.isSprinting ? SPRINT : 1) * seconds));
   }
 
   private moveBy(step: THREE.Vector3) {

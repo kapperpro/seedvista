@@ -36,6 +36,8 @@ export interface ViewOptions {
   detail: number | null;
   /** Whether blocks stop the camera. */
   isSolid: boolean;
+  /** How fast keys move the camera in 3D, in blocks per second, or null to go by its height and by how long it flies. */
+  speed: number | null;
   /** Highest Y to show, or null for the whole world. */
   layer: number | null;
 }
@@ -99,6 +101,12 @@ export function takeFocus() {
 /** Whether something is being typed in here. */
 const isTyping = ({ target }: Event) => target instanceof Element && target.closest('input:not([type=checkbox]):not([type=range]), select, textarea') !== null;
 
+/** Fills the screen with the page, or stops that. Only then may a page have Ctrl+W, in Chrome and Edge. */
+export function toggleFullScreen() {
+  if (document.fullscreenElement) void document.exitFullscreen();
+  else document.documentElement.requestFullscreen().then(() => (navigator as { keyboard?: { lock?(keys: string[]): Promise<void> } }).keyboard?.lock?.(['KeyW', 'KeyT', 'KeyN'])).catch(() => {});
+}
+
 /** How long after flying or pressing Ctrl the page still asks before it closes, in milliseconds. */
 const RECENT = 5000;
 
@@ -118,8 +126,7 @@ export function guardKeys(isWebsite: boolean, isFlying: boolean): () => void {
     if (/^(Key[WASDEQ]|Space|(Shift|Control)(Left|Right))$/.test(code)) lastFlown = performance.now();
     if (isWebsite && code === 'F11') {
       event.preventDefault();
-      if (document.fullscreenElement) void document.exitFullscreen();
-      else document.documentElement.requestFullscreen().then(() => (navigator as { keyboard?: { lock?(keys: string[]): Promise<void> } }).keyboard?.lock?.(['KeyW', 'KeyT', 'KeyN'])).catch(() => {});
+      toggleFullScreen();
       return;
     }
     const isCombined = ctrlKey || metaKey || altKey;
@@ -136,7 +143,11 @@ export function guardKeys(isWebsite: boolean, isFlying: boolean): () => void {
     }
   };
   const blur = () => { isCtrlHeld = false; };
-  const leave = (event: BeforeUnloadEvent) => { if (isCtrlHeld || performance.now() - lastFlown < RECENT) event.preventDefault(); };
+  const leave = (event: BeforeUnloadEvent) => {
+    if (isCtrlHeld || performance.now() - lastFlown < RECENT) event.preventDefault();
+    // The page is not told about keys let go while the browser asks.
+    isCtrlHeld = false;
+  };
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
   window.addEventListener('blur', blur);
@@ -154,20 +165,26 @@ export function preventAutoscroll(event: MouseEvent) {
   if (event.button === 1) event.preventDefault();
 }
 
+/** Pressing W twice within this many milliseconds starts to sprint. */
+const DOUBLE_PRESS = 350;
+
 /** Tracks held movement keys (WASD, arrows, space, shift and Ctrl), ignoring those typed into form fields. */
 export class MovementKeys {
   private readonly held = new Set<string>();
   private readonly onPress: () => void;
   private sprints = false;
+  private lastForward = -Infinity;
 
   constructor(onPress: () => void) {
     this.onPress = onPress;
     window.addEventListener('keydown', this.down);
     window.addEventListener('keyup', this.up);
     window.addEventListener('blur', this.clear);
+    // While the browser asks whether to close the page, it is not told about keys let go, and would fly on forever.
+    window.addEventListener('beforeunload', this.clear);
   }
 
-  /** As in Minecraft, Ctrl starts to sprint, until all other keys are let go. */
+  /** As in Minecraft, Ctrl or pressing W twice starts to sprint, until all other keys are let go. */
   get isSprinting(): boolean {
     return this.sprints;
   }
@@ -187,6 +204,7 @@ export class MovementKeys {
     window.removeEventListener('keydown', this.down);
     window.removeEventListener('keyup', this.up);
     window.removeEventListener('blur', this.clear);
+    window.removeEventListener('beforeunload', this.clear);
   }
 
   private readonly down = (event: KeyboardEvent) => {
@@ -194,6 +212,10 @@ export class MovementKeys {
     if (event.target instanceof Element && event.target.closest('input:not([type=checkbox]), select, textarea')) return;
     if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button, input')) return;
     if (/^Control/.test(event.code) || event.ctrlKey) this.sprints = true;
+    if (event.code === 'KeyW' && !event.repeat) {
+      if (event.timeStamp - this.lastForward < DOUBLE_PRESS) this.sprints = true;
+      this.lastForward = event.timeStamp;
+    }
     if (!/^(Key[WASDEQ]|Space|Arrow(Up|Down|Left|Right)|Shift(Left|Right))$/.test(event.code)) return;
     if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
     this.held.add(event.code);

@@ -6,30 +6,34 @@ const UNSCRAMBLED = {
 
 /**
  * Minecraft versions whose vanilla data the viewer works with, newest first: with Mojang's file, and the classes in it
- * that lay out biomes, whose names are scrambled up to 1.21.11.
+ * that lay out biomes, whose names are scrambled up to 1.21.11. Worlds are saved with the data version.
  */
 export const VERSIONS = [
   {
     id: '26.4.1',
     packFormat: 129,
+    dataVersion: 5141,
     jar: { url: 'https://piston-data.mojang.com/v1/objects/c51ee711a01fe08367403248f57ab6be85b372ac/client.jar', size: 42_629_497 },
     classes: UNSCRAMBLED,
   },
   {
     id: '26.3',
     packFormat: 121,
+    dataVersion: 5023,
     jar: { url: 'https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar', size: 41_483_720 },
     classes: UNSCRAMBLED,
   },
   {
     id: '26.2',
     packFormat: 107,
+    dataVersion: 4903,
     jar: { url: 'https://piston-data.mojang.com/v1/objects/2dc72797acbc1b63fc16a11c4ac393605f453754/client.jar', size: 39_193_383 },
     classes: UNSCRAMBLED,
   },
   {
     id: '1.21.1',
     packFormat: 48,
+    dataVersion: 3955,
     jar: { url: 'https://piston-data.mojang.com/v1/objects/30c73b1c5da787909b2f73340419fdf13b9def88/client.jar', size: 26_836_906 },
     classes: { overworld: 'dem', nether: 'dek$a$1', biomes: 'ded' },
   },
@@ -57,6 +61,11 @@ export function closestVersion(packFormat: number): VersionId {
 export function nearestVersion(id: string): VersionId {
   const rank = (text: string) => text.split('.').reduce((sum, part, i) => sum + Number(part) * [1e6, 1e3, 1][i], 0);
   return (VERSIONS.find(version => rank(version.id) <= rank(id)) ?? VERSIONS[VERSIONS.length - 1]).id;
+}
+
+/** The supported version closest to the number that worlds are saved with, preferring older ones. */
+export function versionOfData(dataVersion: number): VersionId {
+  return (VERSIONS.find(version => version.dataVersion <= dataVersion) ?? VERSIONS[VERSIONS.length - 1]).id;
 }
 
 function compareVersions(a: string, b: string): number {
