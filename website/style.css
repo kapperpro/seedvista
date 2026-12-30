@@ -136,7 +136,7 @@ th, td { text-align: left; font-weight: 400; padding: 0.6rem 0; border-top: 1px 
 kbd { font: 0.9rem/1 var(--body); background: #fff; border: 1px solid #b7c5ce; border-bottom-width: 3px; padding: 0.15rem 0.45rem; }
 
 .get { background: var(--sky); padding: clamp(4rem, 8vw, 7rem) 0; }
-.notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; margin-top: 3rem; }
+.notes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2rem 3rem; margin-top: 3rem; }
 .notes p { margin: 0; }
 footer { background: var(--ink); color: #c9d5cd; padding: 2.5rem 0; font-size: 0.9375rem; }
 footer p { margin: 0 0 0.4rem; max-width: none; }
