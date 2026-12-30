@@ -15,14 +15,20 @@ export interface Scene {
   /** Below this, water is part of the terrain. */
   seaLevel: number;
   layer: number | null;
+  /** Whether to draw it from above, or else in 3D. */
+  isMap: boolean;
   /** Where the icon is. */
   x: number;
   z: number;
 }
 
 const WHITE: Rgb = [255, 255, 255];
-/** Of blocks that the ground hides. */
-const HIDDEN_ALPHA = 90;
+const PAINTS: Record<Paint, number> = { none: 0, grass: 1, foliage: 2, water: 3 };
+/** On the map: of blocks below water, and of those below the ground while the world is cut near them. */
+const WATER_ALPHA = 90;
+const GROUND_ALPHA = 150;
+/** The map shows what is below the ground if the world is cut at most this far above or below the structure. */
+const CUT_REACH = 5;
 /** How far from its icon the height of a building counts. */
 const ICON_REACH = 8;
 /** Quads hold positions in 16 bits. */
@@ -69,16 +75,26 @@ class Quads {
 
 /** Null if there is nothing to see. */
 export async function drawBuilding(grid: Grid, shapes: Shapes, paints: Paints, scene: Scene): Promise<Building | null> {
-  const { layer, seaLevel } = scene;
+  const { layer, seaLevel, isMap } = scene;
   const looks: Shape[] = await Promise.all(grid.states.map(state => shapes.of(state)));
   const isWater = grid.states.map(({ name }) => name === 'minecraft:water');
-  const isShown = (y: number, number: number) =>
-    number > 0 && looks[number].parts.length > 0 && (layer === null || y <= layer) && !(isWater[number] && y < seaLevel);
+  const isThere = (y: number, number: number) => number > 0 && looks[number].parts.length > 0 && !(isWater[number] && y < seaLevel);
+  const isShown = (y: number, number: number) => (layer === null || y <= layer) && isThere(y, number);
+
+  let [bottom, roof] = [Infinity, -Infinity];
+  grid.forEach((_x, y, _z, number) => {
+    if (!isThere(y, number)) return;
+    bottom = Math.min(bottom, y);
+    roof = Math.max(roof, y);
+  });
+  const isCutNear = isMap && layer !== null && layer >= bottom - CUT_REACH && layer <= roof + CUT_REACH;
+  // Cut right below it, the map shows its floor.
+  const isPlanned = (y: number, number: number) => isShown(y, number) || (isCutNear && y === bottom && isThere(y, number));
 
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
   grid.forEach((x, y, z, number) => {
-    if (!isShown(y, number)) return;
+    if (!isPlanned(y, number)) return;
     [x, y, z].forEach((value, i) => {
       low[i] = Math.min(low[i], value);
       high[i] = Math.max(high[i], value + 1);
@@ -93,8 +109,8 @@ export async function drawBuilding(grid: Grid, shapes: Shapes, paints: Paints, s
   const linear: Record<Paint, Rgb> = { none: WHITE, grass: toLinear(paints.grass), foliage: toLinear(paints.foliage), water: toLinear(paints.water) };
   const quads = new Quads();
   /** The last quad of each row, to make it longer. */
-  const rows = new Map<string, { quad: number; end: number }>();
-  grid.forEach((x, y, z, number) => {
+  const rows = new Map<number, { quad: number; end: number }>();
+  if (!isMap) grid.forEach((x, y, z, number) => {
     if (!isShown(y, number) || x >= high[0] || z >= high[2]) return;
     const base = [(x - low[0]) * PARTS, (y - low[1]) * PARTS, (z - low[2]) * PARTS];
     for (const { from, to, faces } of looks[number].parts) {
@@ -115,7 +131,8 @@ export async function drawBuilding(grid: Grid, shapes: Shapes, paints: Paints, s
         const start = [base[0] + from[0], base[1] + from[1], base[2] + from[2]];
         start[normal] = base[normal] + plane;
         const isLong = width === PARTS;
-        const key = isLong ? `${face} ${start[normal]} ${start[along]} ${height} ${look.layer} ${look.paint}` : '';
+        // All of it in one number, which is much faster than a text: 15, 15, 5, 11, 2 and 3 bits.
+        const key = isLong ? ((((start[normal] * 2 ** 15 + start[along]) * 2 ** 5 + height) * 2 ** 11 + look.layer) * 4 + PAINTS[look.paint]) * 8 + face : 0;
         const row = isLong ? rows.get(key) : undefined;
         if (row && row.end === start[across]) {
           quads.widen(row.quad, width);
@@ -128,11 +145,20 @@ export async function drawBuilding(grid: Grid, shapes: Shapes, paints: Paints, s
     }
   });
 
-  const [plan, top] = drawPlan(grid, looks, paints, scene, isShown, low, high);
+  let plan: Plan | null = null;
+  let top: number | null = null;
+  if (isMap) [plan, top] = drawPlan(grid, looks, paints, scene, isPlanned, isCutNear, low, high);
+  else {
+    grid.forEach((x, y, z, number) => {
+      if (isShown(y, number) && Math.abs(x - scene.x) <= ICON_REACH && Math.abs(z - scene.z) <= ICON_REACH) top = Math.max(top ?? -Infinity, y + 1);
+    });
+    const ground = Math.min(scene.heightAt(scene.x, scene.z, true), (layer ?? Infinity) + 1);
+    if (top !== null && top < ground && !scene.hasCeiling) top = null;
+  }
   const size = high.map((value, i) => value - low[i]);
   return {
     x: low[0], y: low[1], z: low[2],
-    quads: quads.finish(0, size[1] * PARTS),
+    quads: quads.count > 0 ? quads.finish(0, size[1] * PARTS) : null,
     middle: size.map(value => value / 2) as [number, number, number],
     reach: Math.hypot(...size) / 2 + 1,
     plan, top,
@@ -140,19 +166,20 @@ export async function drawBuilding(grid: Grid, shapes: Shapes, paints: Paints, s
 }
 
 function drawPlan(
-  grid: Grid, looks: Shape[], paints: Paints, scene: Scene, isShown: (y: number, number: number) => boolean, low: number[], high: number[],
-): [Plan, number | null] {
+  grid: Grid, looks: Shape[], paints: Paints, scene: Scene, isPlanned: (y: number, number: number) => boolean, isCutNear: boolean, low: number[], high: number[],
+): [Plan | null, number | null] {
   const [width, depth] = [high[0] - low[0], high[2] - low[2]];
   const tops = new Int16Array(width * depth).fill(-32768);
   const numbers = new Uint16Array(width * depth);
   grid.forEach((x, y, z, number) => {
     const at = (z - low[2]) * width + x - low[0];
-    if (x >= high[0] || z >= high[2] || y <= tops[at] || !isShown(y, number)) return;
+    if (x >= high[0] || z >= high[2] || y <= tops[at] || !isPlanned(y, number)) return;
     tops[at] = y;
     numbers[at] = number;
   });
   const pixels = new Uint8ClampedArray(width * depth * 4);
   let top: number | null = null;
+  let isEmpty = true;
   for (let j = 0; j < depth; j += 1) {
     for (let i = 0; i < width; i += 1) {
       const at = j * width + i;
@@ -166,11 +193,15 @@ function drawPlan(
       const north = j > 0 && numbers[at - width] > 0 ? tops[at - width] : y;
       const west = i > 0 && numbers[at - 1] > 0 ? tops[at - 1] : y;
       const light = 1 + Math.max(-0.28, Math.min(0.22, (y - north + (y - west)) * 0.07));
-      const ground = Math.min(scene.heightAt(x, z, true), (scene.layer ?? Infinity) + 1);
-      const isCovered = y < ground - 1;
-      pixels.set([...face.color.map((value, c) => (value * paint[c] * light) / 255), isCovered ? HIDDEN_ALPHA : 255], at * 4);
-      if ((!isCovered || scene.hasCeiling) && Math.abs(x - scene.x) <= ICON_REACH && Math.abs(z - scene.z) <= ICON_REACH) top = Math.max(top ?? -Infinity, y + 1);
+      const cut = (scene.layer ?? Infinity) + 1;
+      const isCovered = y < Math.min(scene.heightAt(x, z, true), cut) - 1;
+      const isBuried = y < Math.min(scene.heightAt(x, z, false), cut) - 1 || y >= cut;
+      if (!isBuried || isCutNear) {
+        pixels.set([...face.color.map((value, c) => (value * paint[c] * light) / 255), isBuried ? GROUND_ALPHA : isCovered ? WATER_ALPHA : 255], at * 4);
+        isEmpty = false;
+      }
+      if (y < cut && (!isCovered || scene.hasCeiling) && Math.abs(x - scene.x) <= ICON_REACH && Math.abs(z - scene.z) <= ICON_REACH) top = Math.max(top ?? -Infinity, y + 1);
     }
   }
-  return [{ x: low[0], z: low[2], width, depth, pixels }, top];
+  return [isEmpty ? null : { x: low[0], z: low[2], width, depth, pixels }, top];
 }

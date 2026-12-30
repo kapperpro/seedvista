@@ -4,6 +4,8 @@ import { stateKey, type BlockState } from './blockState.ts';
 const BITS = 4;
 const SIZE = 1 << BITS;
 const MASK = SIZE - 1;
+/** One number for the position of a section, wherever in the world. */
+const sectionKey = (x: number, y: number, z: number) => ((x + 2 ** 21) * 2 ** 22 + z + 2 ** 21) * 2 ** 8 + y + 2 ** 7;
 
 export interface Section {
   x: number;
@@ -17,7 +19,7 @@ export interface Section {
 export class Grid {
   /** The states used, by their numbers. The first stands for nothing. */
   readonly states: BlockState[] = [{ name: 'minecraft:air', properties: {} }];
-  readonly sections = new Map<string, Section>();
+  readonly sections = new Map<number, Section>();
   private readonly numbers = new Map<string, number>();
   private last: Section | null = null;
 
@@ -32,7 +34,7 @@ export class Grid {
     const [sx, sy, sz] = [x >> BITS, y >> BITS, z >> BITS];
     const { last } = this;
     if (last && last.x === sx && last.y === sy && last.z === sz) return last;
-    const found = this.sections.get(`${sx} ${sy} ${sz}`) ?? null;
+    const found = this.sections.get(sectionKey(sx, sy, sz)) ?? null;
     if (found) this.last = found;
     return found;
   }
@@ -46,7 +48,7 @@ export class Grid {
     if (!section) {
       if (number === 0) return;
       section = { x: x >> BITS, y: y >> BITS, z: z >> BITS, blocks: new Uint16Array(SIZE ** 3) };
-      this.sections.set(`${section.x} ${section.y} ${section.z}`, section);
+      this.sections.set(sectionKey(section.x, section.y, section.z), section);
       this.last = section;
     }
     section.blocks[((y & MASK) << (2 * BITS)) | ((z & MASK) << BITS) | (x & MASK)] = number;

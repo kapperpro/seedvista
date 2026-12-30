@@ -94,7 +94,8 @@ self.onmessage = async ({ data, ports }: MessageEvent<WorkerRequest | { type: 'c
   if (data.type === 'connect') listen(ports[0]);
   if (data.type !== 'init') return;
   const own = (epoch = data.epoch);
-  early.splice(0).forEach(item => reply(item, null));
+  // Those of the old world, too: the new one may not be able to answer them, and nothing would get past them.
+  [...early.splice(0), ...waiting.splice(0)].forEach(item => reply(item, null));
   generator?.dispose();
   generator = null;
   isStarting = false;

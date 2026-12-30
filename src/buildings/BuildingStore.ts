@@ -1,7 +1,7 @@
 import type { TextureLayer } from '../assets/blocks.ts';
 import type { StructureInput } from '../structures/StructureStore.ts';
 import type { Marker } from '../structures/types.ts';
-import type { TerrainViewer } from '../views/types.ts';
+import type { BuildingArea, TerrainViewer } from '../views/types.ts';
 import type { BiomeColors, Building, BuildingRequest, BuildingResponse } from './types.ts';
 
 /** What buildings look like. */
@@ -111,14 +111,15 @@ export class BuildingStore {
     this.queue = [];
     if (area) {
       const { structures } = this.structures.data;
-      const distance = (marker: Marker) =>
-        Math.hypot(marker.x - area.x, marker.z - area.z) + (area.layer === null && /^(underground_|strongholds)/.test(String(structures[marker.id]?.step)) ? UNDERGROUND : 0);
+      const isHidden = (marker: Marker) => area.layer === null && /^(underground_|strongholds)/.test(String(structures[marker.id]?.step));
+      const distance = (marker: Marker) => Math.hypot(marker.x - area.x, marker.z - area.z) + (isHidden(marker) ? UNDERGROUND : 0);
       const near = this.markers
-        .filter(marker => Math.abs(marker.x - area.x) <= area.reachX && Math.abs(marker.z - area.z) <= area.reachZ)
+        // The map would not show them anyway.
+        .filter(marker => !(area.isMap && isHidden(marker)) && Math.abs(marker.x - area.x) <= area.reachX && Math.abs(marker.z - area.z) <= area.reachZ)
         .sort((a, b) => distance(a) - distance(b))
         .slice(0, area.limit);
       for (const marker of near) {
-        const place = `${marker.id} ${marker.chunkX} ${marker.chunkZ} `;
+        const place = `${marker.id} ${marker.chunkX} ${marker.chunkZ} ${area.isMap ? 'map' : '3d'} `;
         const key = place + area.layer;
         let building = this.buildings.get(key);
         if (building !== undefined) {
@@ -140,16 +141,16 @@ export class BuildingStore {
       }
     }
     viewer.setBuildings(shown);
-    this.dispatch(area?.layer ?? null);
+    if (area) this.dispatch(area);
   }
 
-  private dispatch(layer: number | null) {
+  private dispatch({ layer, isMap }: BuildingArea) {
     while (this.running.size < MAX_JOBS) {
       const next = this.queue.pop();
       if (!next) return;
       const { key, marker: { id, chunkX, chunkZ, x, z } } = next;
       this.running.add(key);
-      this.post({ type: 'build', epoch: this.epoch, key, job: { id, chunkX, chunkZ, x, z, layer } });
+      this.post({ type: 'build', epoch: this.epoch, key, job: { id, chunkX, chunkZ, x, z, layer, isMap } });
     }
   }
 }
