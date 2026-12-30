@@ -13,6 +13,8 @@ import { ICON_SIZE, iconSpacing, MovementKeys, preventAutoscroll, takeFocus, typ
 const MAX_LEVEL = 10;
 /** Every nth level is generated as a preview, while tiles of more detail are still missing. */
 const PREVIEW_LEVELS = 2;
+/** Tiles this many levels finer stand in for missing ones. */
+const DETAIL_LEVELS = 2;
 /** Limits of the automatic render distance, in blocks. */
 const MIN_RADIUS = 12_288;
 const MAX_RADIUS = 400_000;
@@ -32,6 +34,8 @@ const OVERVIEW = new THREE.Vector3(90, 110, 130);
 const MAX_ALTITUDE = 120_000;
 /** Radians to turn per pixel dragged. */
 const TURN_SPEED = 0.0032;
+/** How many times faster it goes with Ctrl. */
+const SPRINT = 2.5;
 const MAX_PITCH = Math.PI / 2 - 0.01;
 /** Tiles kept in memory after leaving the view. */
 const SPARE_TILES = 250;
@@ -83,6 +87,19 @@ interface Tile {
   runs?: Int16Array;
 }
 
+/** A square of the world, in blocks. */
+interface Square {
+  x: number;
+  z: number;
+  size: number;
+}
+
+/** A tile to be shown, or only the part of it where there is nothing better. */
+interface Piece {
+  key: string;
+  part: Square | null;
+}
+
 interface Icon {
   marker: Marker;
   sprite: THREE.Sprite;
@@ -97,6 +114,11 @@ function forget(this: THREE.BufferAttribute) {
 const placeKey = (tx: number, tz: number) => tx * 2 ** 26 + tz;
 
 const tileSize = (job: { level: number }) => TILE_SAMPLES << job.level;
+
+const squareOf = ({ level, tx, tz }: Pick<TileJob, 'level' | 'tx' | 'tz'>): Square => {
+  const size = tileSize({ level });
+  return { x: tx * size, z: tz * size, size };
+};
 
 /** Block terrain around a camera that flies freely: single blocks nearby, coarser ones further away. */
 export class View3D implements TerrainViewer {
@@ -134,8 +156,12 @@ export class View3D implements TerrainViewer {
   private originZ = 0;
 
   private readonly tiles = new Map<string, Tile>();
+  /** How many tiles there are up to `DETAIL_LEVELS` below others, by the key of those. */
+  private readonly below = new Map<string, number>();
   private wanted = new Map<string, TileJob>();
   private readonly shown = new Set<string>();
+  /** Parts of coarse tiles that fill gaps between those shown. */
+  private readonly patches = new Map<string, THREE.Mesh[]>();
   /** The tiles shown, per level by their place. */
   private shownAt: Map<number, Tile>[] = [];
   /** The tiles asked for last. */
@@ -247,8 +273,10 @@ export class View3D implements TerrainViewer {
 
   setWorld(world: World | null) {
     if (this.world) this.isRising = this.altitude > 0;
+    this.clearPatches();
     this.tiles.forEach(tile => this.disposeTile(tile));
     this.tiles.clear();
+    this.below.clear();
     this.shown.clear();
     this.shownAt = [];
     this.requested.clear();
@@ -322,7 +350,10 @@ export class View3D implements TerrainViewer {
     if (!this.requested.has(key) && !this.wanted.has(key)) return;
     const old = this.tiles.get(key);
     if (old?.job.caves && job.caves === false) return;
-    if (old) this.disposeTile(old);
+    if (old) {
+      this.disposePatches(key);
+      this.disposeTile(old);
+    } else this.countBelow(job, 1);
     const size = tileSize(job);
     const meshes: THREE.Mesh[] = [];
     // Caves are apart from the rest, as they throw no shadows.
@@ -507,6 +538,7 @@ export class View3D implements TerrainViewer {
     this.resizeObserver.disconnect();
     this.keys.dispose();
     this.forgetIcons();
+    this.clearPatches();
     this.tiles.forEach(tile => this.disposeTile(tile));
     this.disposeIconMaterials();
     this.buildingMeshes.forEach(mesh => this.disposeMesh(mesh));
@@ -542,6 +574,53 @@ export class View3D implements TerrainViewer {
     mesh.customDepthMaterial = this.materials.depth;
     mesh.scale.set(unit, 1, unit);
     return mesh;
+  }
+
+  /** Shows a part of a tile, with the data the graphics card has already. */
+  private createPatches({ job, size, meshes }: Tile, part: Square): THREE.Mesh[] {
+    return meshes.map(mesh => {
+      const source = mesh.geometry as THREE.InstancedBufferGeometry;
+      const geometry = new THREE.InstancedBufferGeometry();
+      for (const name of ['position', 'quadPlace', 'quadSize', 'quadColor']) geometry.setAttribute(name, source.getAttribute(name));
+      geometry.setIndex(this.quadIndex);
+      geometry.instanceCount = source.instanceCount;
+      // One value for all quads, in units of the tile. The last number tells that there is one.
+      const unit = mesh.scale.x;
+      const square = new Float32Array([(part.x - job.tx * size) / unit, (part.z - job.tz * size) / unit, part.size / unit, 2]);
+      geometry.setAttribute('quadPart', new THREE.InstancedBufferAttribute(square, 4, false, 1 << 24));
+      const { center, radius } = source.boundingSphere!;
+      const half = part.size / unit / 2;
+      geometry.boundingSphere = new THREE.Sphere(
+        new THREE.Vector3(square[0] + half, center.y, square[1] + half), Math.hypot(half * Math.SQRT2, Math.sqrt(Math.max(0, radius ** 2 - (Math.SQRT2 * center.x) ** 2))),
+      );
+      const patch = new THREE.Mesh(geometry, mesh.material);
+      patch.scale.copy(mesh.scale);
+      patch.position.copy(mesh.position);
+      patch.receiveShadow = mesh.receiveShadow;
+      this.scene.add(patch);
+      return patch;
+    });
+  }
+
+  private disposePatch(patch: THREE.Mesh) {
+    this.scene.remove(patch);
+    // The tile still needs these.
+    for (const name of ['quadPlace', 'quadSize', 'quadColor']) patch.geometry.deleteAttribute(name);
+    this.disposeMesh(patch);
+  }
+
+  /** Removes the patches made of a tile. */
+  private disposePatches(tile: string) {
+    for (const [key, patches] of this.patches) {
+      if (!key.startsWith(`${tile}|`)) continue;
+      patches.forEach(patch => this.disposePatch(patch));
+      this.patches.delete(key);
+    }
+  }
+
+  private clearPatches() {
+    for (const patches of this.patches.values()) patches.forEach(patch => this.disposePatch(patch));
+    this.patches.clear();
   }
 
   private disposeTile({ meshes }: Tile) {
@@ -614,13 +693,16 @@ export class View3D implements TerrainViewer {
     const { engine, fluid, hasCeiling } = this.world.config;
     const cavesLast = layer === null && (engine !== undefined || (fluid !== 'none' && !hasCeiling));
     const arrived = new Set(this.arrived.map(({ job }) => tileKey(job)));
-    const collect = (node: TileNode) => {
+    /** Returns whether there is something to show in all of a node. */
+    const collect = (node: TileNode): boolean => {
       const isPreview = node.children.length > 0;
-      if (!this.tiles.has(node.key) && !arrived.has(node.key) && (!isPreview || (node.job.level % PREVIEW_LEVELS === 0 && !this.cover(node, [])))) {
-        missing.push(node);
-      }
+      const own = this.tiles.has(node.key);
+      let isCovered = true;
+      for (const child of node.children) isCovered = collect(child) && isCovered;
+      if (!isPreview && !own) isCovered = this.coverByDetails(node.job, []).length === 0;
+      if (!own && !arrived.has(node.key) && (!isPreview || (node.job.level % PREVIEW_LEVELS === 0 && !isCovered))) missing.push(node);
       if (cavesLast && node.job.level === 0 && (this.tiles.get(node.key)?.job.caves ?? false) === false && node.distance < CAVE_REACH) withoutCaves.push(node);
-      node.children.forEach(collect);
+      return own || isCovered;
     };
     this.roots.forEach(collect);
     // What appears largest comes first, so rough previews precede the details.
@@ -675,47 +757,75 @@ export class View3D implements TerrainViewer {
     this.invalidate();
   }
 
-  /** Collects the tiles that fill a node, in as much detail as there is. Returns whether they fill all of it. */
-  private cover(node: TileNode, keys: string[]): boolean {
+  /**
+   * Collects the tiles that fill a node, in as much detail as there is, and returns the gaps between them. Coarser
+   * tiles only fill the gaps, rather than taking the place of everything around them.
+   */
+  private cover(node: TileNode, pieces: Piece[]): Square[] {
     const own = this.tiles.has(node.key);
     if (own && node.children.length === 0) {
-      keys.push(node.key);
-      return true;
+      pieces.push({ key: node.key, part: null });
+      return [];
     }
-    const start = keys.length;
-    let isComplete = true;
-    if (node.children.length > 0) {
-      for (const child of node.children) isComplete = this.cover(child, keys) && isComplete;
-    } else isComplete = this.coverByDetails(node.job, keys, 2);
-    if (isComplete || !own) return isComplete;
-    keys.length = start;
-    keys.push(node.key);
-    return true;
+    const start = pieces.length;
+    const gaps = node.children.length > 0
+      ? node.children.flatMap(child => this.cover(child, pieces))
+      : this.coverByDetails(node.job, pieces);
+    if (gaps.length === 0) return gaps;
+    const isEmpty = pieces.length === start;
+    if (!own) return isEmpty ? [squareOf(node.job)] : gaps;
+    if (isEmpty) pieces.push({ key: node.key, part: null });
+    else for (const part of gaps) pieces.push({ key: node.key, part });
+    return [];
+  }
+
+  private countBelow(job: TileJob, change: 1 | -1) {
+    for (let up = 1; up <= DETAIL_LEVELS; up += 1) {
+      const key = tileKey({ ...job, level: job.level + up, tx: job.tx >> up, tz: job.tz >> up });
+      const count = (this.below.get(key) ?? 0) + change;
+      if (count > 0) this.below.set(key, count);
+      else this.below.delete(key);
+    }
   }
 
   /** The same for tiles left over from when the view needed more detail. */
-  private coverByDetails({ level, tx, tz, ...rest }: TileJob, keys: string[], depth: number): boolean {
-    if (level === 0 || depth === 0) return false;
-    let isComplete = true;
+  private coverByDetails({ level, tx, tz, ...rest }: TileJob, pieces: Piece[], depth = DETAIL_LEVELS): Square[] {
+    if (level === 0 || depth === 0 || !this.below.has(tileKey({ ...rest, level, tx, tz }))) return [squareOf({ level, tx, tz })];
+    const start = pieces.length;
+    const gaps: Square[] = [];
     for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
       const job = { ...rest, level: level - 1, tx: tx * 2 + i, tz: tz * 2 + j };
       const key = tileKey(job);
-      if (this.tiles.has(key)) keys.push(key);
-      else isComplete = this.coverByDetails(job, keys, depth - 1) && isComplete;
+      if (this.tiles.has(key)) pieces.push({ key, part: null });
+      else gaps.push(...this.coverByDetails(job, pieces, depth - 1));
     }
-    return isComplete;
+    return pieces.length === start ? [squareOf({ level, tx, tz })] : gaps;
   }
 
   /** Shows the wanted tiles that are ready, and others in place of those that are not. */
   private updateVisibility() {
-    const keys: string[] = [];
-    this.roots.forEach(root => this.cover(root, keys));
+    const pieces: Piece[] = [];
+    this.roots.forEach(root => this.cover(root, pieces));
     this.shown.clear();
     this.shownAt = Array.from({ length: MAX_LEVEL + 1 }, () => new Map());
-    for (const key of keys) {
-      this.shown.add(key);
+    /** Tiles of which only parts are shown. */
+    const partial = new Set<string>();
+    const unused = new Set(this.patches.keys());
+    for (const { key, part } of pieces) {
       const tile = this.tiles.get(key)!;
+      // Finer tiles are asked for heights first, so it does not matter that only a part of this one is there.
       this.shownAt[tile.job.level].set(placeKey(tile.job.tx, tile.job.tz), tile);
+      if (!part) {
+        this.shown.add(key);
+        continue;
+      }
+      partial.add(key);
+      const name = `${key}|${part.x} ${part.z} ${part.size}`;
+      if (!unused.delete(name)) this.patches.set(name, this.createPatches(tile, part));
+    }
+    for (const name of unused) {
+      this.patches.get(name)!.forEach(patch => this.disposePatch(patch));
+      this.patches.delete(name);
     }
 
     let spare = this.tiles.size - this.wanted.size - SPARE_TILES;
@@ -725,10 +835,11 @@ export class View3D implements TerrainViewer {
         if (mesh.visible !== isShown && tile.job.level <= 2) this.shadowsChanged = true;
         mesh.visible = isShown;
       }
-      if (!isShown && !this.wanted.has(key) && spare > 0) {
+      if (!isShown && !partial.has(key) && !this.wanted.has(key) && spare > 0) {
         spare -= 1;
         this.disposeTile(tile);
         this.tiles.delete(key);
+        this.countBelow(tile.job, -1);
       }
     }
   }
@@ -822,7 +933,7 @@ export class View3D implements TerrainViewer {
       object.x -= shiftX;
       object.z -= shiftZ;
     }
-    for (const mesh of [...this.tiles.values()].flatMap(tile => tile.meshes)) {
+    for (const mesh of [...[...this.tiles.values()].flatMap(tile => tile.meshes), ...[...this.patches.values()].flat()]) {
       mesh.position.x -= shiftX;
       mesh.position.z -= shiftZ;
     }
@@ -866,7 +977,7 @@ export class View3D implements TerrainViewer {
       -Math.cos(this.yaw) * direction.forward - Math.sin(this.yaw) * direction.right,
     ).normalize();
     // Like in Minecraft, only faster from high above and the longer it goes on.
-    const speed = Math.max(24, this.altitude * 0.9) * (1 + Math.min(2, Math.max(0, this.heldFor - 0.8)));
+    const speed = Math.max(24, this.altitude * 0.9) * (1 + Math.min(2, Math.max(0, this.heldFor - 0.8))) * (this.keys.isSprinting ? SPRINT : 1);
     this.moveBy(step.multiplyScalar(speed * seconds));
   }
 

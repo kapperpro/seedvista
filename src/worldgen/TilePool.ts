@@ -1,4 +1,5 @@
 import { cacheName, openCache } from './tileCache.ts';
+import { IS_PHONE } from '../target.ts';
 import { tileKey, type TileJob, type TileResult, type WorkerRequest, type WorkerResponse, type World } from './types.ts';
 
 export interface PoolEvents {
@@ -34,8 +35,9 @@ export class TilePool {
 
   constructor(events: PoolEvents) {
     this.events = events;
-    // One core stays free for the page itself.
-    const count = Math.min(16, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
+    // One core stays free for the page itself, and on phones only half of them are fast.
+    const cores = navigator.hardwareConcurrency || 4;
+    const count = IS_PHONE ? Math.min(4, Math.max(1, cores >> 1)) : Math.min(16, Math.max(1, cores - 1));
     this.slots = Array.from({ length: count }, () => {
       const worker = new Worker(new URL('./terrain.worker.ts', import.meta.url), { type: 'module' });
       const slot: Slot = { worker, jobs: 0 };
@@ -43,7 +45,7 @@ export class TilePool {
       worker.onerror = event => this.fail(event.message || 'The terrain worker could not start');
       return slot;
     });
-    if (navigator.gpu) {
+    if (navigator.gpu && !IS_PHONE) {
       this.gpu = new Worker(new URL('./gpu/gpu.worker.ts', import.meta.url), { type: 'module' });
       for (const { worker } of this.slots) {
         const { port1, port2 } = new MessageChannel();

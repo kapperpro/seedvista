@@ -99,19 +99,23 @@ export function takeFocus() {
 /** Whether something is being typed in here. */
 const isTyping = ({ target }: Event) => target instanceof Element && target.closest('input:not([type=checkbox]):not([type=range]), select, textarea') !== null;
 
-/** How long after flying the page still asks before it closes, in milliseconds. */
+/** How long after flying or pressing Ctrl the page still asks before it closes, in milliseconds. */
 const RECENT = 5000;
 
 /**
  * Keeps the keys for flying from doing something else in the browser, such as Ctrl+D or Ctrl+S. Browsers do not let a
  * page have Ctrl+W, T and N: there it asks before closing, and gets them in full screen, where browsers allow it.
+ * It only asks in 3D, where W and Ctrl are used for flying.
  */
-export function guardKeys(isWebsite: boolean): () => void {
+export function guardKeys(isWebsite: boolean, isFlying: boolean): () => void {
   let lastFlown = -Infinity;
+  /** The page is not told about W with Ctrl, only about Ctrl before. */
+  let isCtrlHeld = false;
   const down = (event: KeyboardEvent) => {
     if (isTyping(event)) return;
     const { code, ctrlKey, metaKey, altKey, shiftKey } = event;
-    if (/^(Key[WASDEQ]|Space|Shift(Left|Right))$/.test(code)) lastFlown = performance.now();
+    if (/^Control/.test(code)) isCtrlHeld = true;
+    if (/^(Key[WASDEQ]|Space|(Shift|Control)(Left|Right))$/.test(code)) lastFlown = performance.now();
     if (isWebsite && code === 'F11') {
       event.preventDefault();
       if (document.fullscreenElement) void document.exitFullscreen();
@@ -123,15 +127,24 @@ export function guardKeys(isWebsite: boolean): () => void {
     const isWanted = (code === 'KeyC' && !altKey) || (ctrlKey && shiftKey && /^Key[IJ]$/.test(code)) || (metaKey && altKey) || (altKey && code === 'F4');
     if (isCombined ? /^(Key[A-Z]|Space|Alt(Left|Right)|Arrow\w+|F\d+)$/.test(code) && !isWanted : /^(F1|F7|F10|Slash|Quote|Alt(Left|Right))$/.test(code)) event.preventDefault();
   };
-  // Lets go of Alt, which would open the menu.
-  const up = (event: KeyboardEvent) => { if (event.code === 'AltLeft') event.preventDefault(); };
-  const leave = (event: BeforeUnloadEvent) => { if (performance.now() - lastFlown < RECENT) event.preventDefault(); };
+  const up = (event: KeyboardEvent) => {
+    // Lets go of Alt, which would open the menu.
+    if (event.code === 'AltLeft') event.preventDefault();
+    if (/^Control/.test(event.code)) {
+      isCtrlHeld = false;
+      lastFlown = performance.now();
+    }
+  };
+  const blur = () => { isCtrlHeld = false; };
+  const leave = (event: BeforeUnloadEvent) => { if (isCtrlHeld || performance.now() - lastFlown < RECENT) event.preventDefault(); };
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
-  if (isWebsite) window.addEventListener('beforeunload', leave);
+  window.addEventListener('blur', blur);
+  if (isWebsite && isFlying) window.addEventListener('beforeunload', leave);
   return () => {
     window.removeEventListener('keydown', down);
     window.removeEventListener('keyup', up);
+    window.removeEventListener('blur', blur);
     window.removeEventListener('beforeunload', leave);
   };
 }
@@ -141,16 +154,22 @@ export function preventAutoscroll(event: MouseEvent) {
   if (event.button === 1) event.preventDefault();
 }
 
-/** Tracks held movement keys (WASD, arrows, space and shift), ignoring those typed into form fields. */
+/** Tracks held movement keys (WASD, arrows, space, shift and Ctrl), ignoring those typed into form fields. */
 export class MovementKeys {
   private readonly held = new Set<string>();
   private readonly onPress: () => void;
+  private sprints = false;
 
   constructor(onPress: () => void) {
     this.onPress = onPress;
     window.addEventListener('keydown', this.down);
     window.addEventListener('keyup', this.up);
     window.addEventListener('blur', this.clear);
+  }
+
+  /** As in Minecraft, Ctrl starts to sprint, until all other keys are let go. */
+  get isSprinting(): boolean {
+    return this.sprints;
   }
 
   /** Right, forward and up, each from -1 to 1, or null when no key is held. */
@@ -171,9 +190,10 @@ export class MovementKeys {
   }
 
   private readonly down = (event: KeyboardEvent) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.metaKey || event.altKey) return;
     if (event.target instanceof Element && event.target.closest('input:not([type=checkbox]), select, textarea')) return;
     if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button, input')) return;
+    if (/^Control/.test(event.code) || event.ctrlKey) this.sprints = true;
     if (!/^(Key[WASDEQ]|Space|Arrow(Up|Down|Left|Right)|Shift(Left|Right))$/.test(event.code)) return;
     if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
     this.held.add(event.code);
@@ -182,9 +202,11 @@ export class MovementKeys {
 
   private readonly up = (event: KeyboardEvent) => {
     this.held.delete(event.code);
+    if (this.held.size === 0 && !event.ctrlKey) this.sprints = false;
   };
 
   private readonly clear = () => {
+    this.sprints = false;
     this.held.clear();
   };
 }
