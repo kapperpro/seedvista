@@ -4,6 +4,7 @@
  */
 import { JavaRandom } from '../worldgen/javaRandom.ts';
 import type { Box } from '../worldgen/mineshaft.ts';
+import type { Position } from '../worldgen/structureData.ts';
 import type { StructureStart } from '../worldgen/structures.ts';
 import type { Ground } from './assemble.ts';
 import { parseState } from './blockState.ts';
@@ -67,7 +68,7 @@ function single(random: JavaRandom, chunkX: number, chunkZ: number, [width, heig
 
 function heightsIn([x0, , z0, x1, , z1]: Box, ground: Ground): number[] {
   const heights: number[] = [];
-  for (let z = z0; z <= z1; z += 1) for (let x = x0; x <= x1; x += 1) heights.push(ground.heightAt(x, z, true));
+  for (let z = z0; z <= z1; z += 1) for (let x = x0; x <= x1; x += 1) heights.push(ground.roughHeightAt(x, z, true));
   return heights;
 }
 
@@ -426,11 +427,22 @@ const mineshaft: Maker = ({ first, json }, ground) => {
       }
       // Minecraft builds nothing of it in the open.
       grid.forEach((x, y, z) => {
-        if (y >= ground.heightAt(x, z, false)) grid.set(x, y, z, 0);
+        if (y >= ground.roughHeightAt(x, z, false) - 2) grid.set(x, y, z, 0);
       });
     },
   };
 };
+
+/** Stands for a structure whose looks are not known, as in a version or a mod to come. */
+export function buildStandIn(grid: Grid, [x, y, z]: Position) {
+  const pen = new Pen(grid, [x - 4, y, z - 4, x + 4, y + 9, z + 4], 'south');
+  pen.fill(0, -4, 0, 8, 0, 8, 'cobblestone');
+  pen.room(1, 0, 1, 7, 5, 7, 'oak_planks');
+  for (const cx of [1, 7]) for (const cz of [1, 7]) pen.fill(cx, 1, cz, cx, 5, cz, 'oak_log');
+  pen.fill(4, 1, 1, 4, 2, 1, '');
+  for (const cx of [1, 7]) pen.fill(cx, 2, 3, cx, 3, 5, 'glass');
+  for (let i = 0; i < 5; i += 1) pen.fill(i, 5 + i, 0, 8 - i, 5 + i, 8, 'dark_oak_planks');
+}
 
 const MAKERS: Record<string, Maker> = {
   desert_pyramid: desertPyramid,

@@ -12,7 +12,7 @@ export interface Plan {
   z: number;
   width: number;
   depth: number;
-  /** RGBA. What is below the ground is translucent. */
+  /** RGBA. What is below water is translucent. What is below the ground is too, or missing if the world is not cut near it. */
   pixels: Uint8ClampedArray<ArrayBuffer>;
 }
 
@@ -22,11 +22,12 @@ export interface Building {
   x: number;
   y: number;
   z: number;
-  /** In sixteenths of a block. */
-  quads: QuadData;
+  /** In sixteenths of a block. Null on the map, and if there is nothing of it to see. */
+  quads: QuadData | null;
   /** The middle of all blocks from its position, and how far they reach from there, in blocks. */
   middle: [number, number, number];
   reach: number;
+  /** Null in 3D, and if the map shows nothing of it. */
   plan: Plan | null;
   /** Y above its highest block near its icon, or null if that is below the ground. */
   top: number | null;
@@ -44,6 +45,8 @@ export interface BuildingJob {
   z: number;
   /** Highest Y to show, or null for everything. */
   layer: number | null;
+  /** Whether it is for the map, or else for 3D. */
+  isMap: boolean;
 }
 
 export type BuildingRequest =

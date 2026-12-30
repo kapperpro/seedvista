@@ -34,6 +34,8 @@ export interface Ground {
   seed: bigint;
   /** The Y above the highest block of a column. */
   heightAt(x: number, z: number, withFluid: boolean): number;
+  /** The same to within a few blocks, but much faster to find. */
+  roughHeightAt(x: number, z: number, withFluid: boolean): number;
 }
 
 type Projection = 'rigid' | 'terrain_matching';
@@ -352,7 +354,7 @@ function shipwreck(library: Library, ground: Ground, { random, json }: Structure
   let sum = 0;
   for (let dz = 0; dz < depth; dz += 1) {
     for (let dx = 0; dx < width; dx += 1) {
-      const y = ground.heightAt(x + dx, z + dz, isBeached);
+      const y = ground.roughHeightAt(x + dx, z + dz, isBeached);
       lowest = Math.min(lowest, y);
       sum += y;
     }
@@ -406,7 +408,7 @@ function oceanRuin(library: Library, ground: Ground, { random, json }: Structure
     let lower = 0;
     for (let pz = bz0; pz <= bz1; pz += 1) {
       for (let px = bx0; px <= bx1; px += 1) {
-        const under = Math.min(y - 1, ground.heightAt(px, pz, false) - 1);
+        const under = Math.min(y - 1, ground.roughHeightAt(px, pz, false) - 1);
         lowest = Math.min(lowest, under);
         if (under < y - 3) lower += 1;
       }

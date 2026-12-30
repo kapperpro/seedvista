@@ -21,6 +21,8 @@ export interface Area extends Point {
 
 /** Where a view shows buildings. */
 export interface BuildingArea extends Area {
+  /** Whether buildings are seen from above, on the map. */
+  isMap: boolean;
   /** How many there may be at once. */
   limit: number;
   /** Highest Y to show, or null for everything. */
@@ -92,6 +94,46 @@ export const iconSpacing = (kinds: number) => Math.min(60, Math.max(ICON_SIZE, 1
 /** Gives the keys back to the view, from whichever field was used last. */
 export function takeFocus() {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
+/** Whether something is being typed in here. */
+const isTyping = ({ target }: Event) => target instanceof Element && target.closest('input:not([type=checkbox]):not([type=range]), select, textarea') !== null;
+
+/** How long after flying the page still asks before it closes, in milliseconds. */
+const RECENT = 5000;
+
+/**
+ * Keeps the keys for flying from doing something else in the browser, such as Ctrl+D or Ctrl+S. Browsers do not let a
+ * page have Ctrl+W, T and N: there it asks before closing, and gets them in full screen, where browsers allow it.
+ */
+export function guardKeys(isWebsite: boolean): () => void {
+  let lastFlown = -Infinity;
+  const down = (event: KeyboardEvent) => {
+    if (isTyping(event)) return;
+    const { code, ctrlKey, metaKey, altKey, shiftKey } = event;
+    if (/^(Key[WASDEQ]|Space|Shift(Left|Right))$/.test(code)) lastFlown = performance.now();
+    if (isWebsite && code === 'F11') {
+      event.preventDefault();
+      if (document.fullscreenElement) void document.exitFullscreen();
+      else document.documentElement.requestFullscreen().then(() => (navigator as { keyboard?: { lock?(keys: string[]): Promise<void> } }).keyboard?.lock?.(['KeyW', 'KeyT', 'KeyN'])).catch(() => {});
+      return;
+    }
+    const isCombined = ctrlKey || metaKey || altKey;
+    // Copying, the size of the page, and the tools for developers stay.
+    const isWanted = (code === 'KeyC' && !altKey) || (ctrlKey && shiftKey && /^Key[IJ]$/.test(code)) || (metaKey && altKey) || (altKey && code === 'F4');
+    if (isCombined ? /^(Key[A-Z]|Space|Alt(Left|Right)|Arrow\w+|F\d+)$/.test(code) && !isWanted : /^(F1|F7|F10|Slash|Quote|Alt(Left|Right))$/.test(code)) event.preventDefault();
+  };
+  // Lets go of Alt, which would open the menu.
+  const up = (event: KeyboardEvent) => { if (event.code === 'AltLeft') event.preventDefault(); };
+  const leave = (event: BeforeUnloadEvent) => { if (performance.now() - lastFlown < RECENT) event.preventDefault(); };
+  window.addEventListener('keydown', down);
+  window.addEventListener('keyup', up);
+  if (isWebsite) window.addEventListener('beforeunload', leave);
+  return () => {
+    window.removeEventListener('keydown', down);
+    window.removeEventListener('keyup', up);
+    window.removeEventListener('beforeunload', leave);
+  };
 }
 
 /** For `mousedown`: keeps the middle button free for dragging. */

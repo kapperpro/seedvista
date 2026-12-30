@@ -363,6 +363,8 @@ export class View3D implements TerrainViewer {
       old.delete(marker);
       if (known) return known;
       const sprite = new THREE.Sprite(this.iconMaterial(marker.id));
+      // After the water, which would cover them otherwise.
+      sprite.renderOrder = 10;
       sprite.center.set(0.5, 0);
       sprite.position.set(marker.x + 0.5, marker.y, marker.z + 0.5);
       this.icons.add(sprite);
@@ -379,7 +381,7 @@ export class View3D implements TerrainViewer {
   buildingArea(): BuildingArea | null {
     if (this.altitude > BUILDING_REACH) return null;
     const { x, z } = this.worldCamera;
-    return { x, z, reachX: BUILDING_REACH, reachZ: BUILDING_REACH, limit: MAX_BUILDINGS, layer: this.options.layer };
+    return { x, z, reachX: BUILDING_REACH, reachZ: BUILDING_REACH, limit: MAX_BUILDINGS, layer: this.options.layer, isMap: false };
   }
 
   setBuildings(buildings: Map<Marker, Building>) {
@@ -396,6 +398,7 @@ export class View3D implements TerrainViewer {
     for (const building of shown) {
       if (this.buildingMeshes.has(building)) continue;
       const { x, y, z, quads, middle, reach } = building;
+      if (!quads) continue;
       const mesh = this.createMesh(quads, 0, 1, this.buildingMaterials.solid);
       mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...middle).multiplyScalar(PARTS), reach * PARTS);
       mesh.scale.setScalar(1 / PARTS);
