@@ -1,24 +1,57 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ProjectFile } from '../modrinth.ts';
 import { IS_WEBSITE } from '../target.ts';
 import { readDatapack, type Datapack, type PackFile } from '../worldgen/datapack.ts';
+import type { VersionId } from '../worldgen/versions.ts';
+import { ModrinthDialog } from './ModrinthDialog.tsx';
 
 interface Props {
   packs: Datapack[];
+  /** The version chosen for the view, or null if packs decide. */
+  version: VersionId | null;
   /** Whether Minecraft runs the mods. */
   isRunning: boolean;
   onChange: (update: (packs: PackFile[]) => PackFile[]) => void;
 }
 
-export function DatapackPanel({ packs, isRunning, onChange }: Props) {
+export function DatapackPanel({ packs, version, isRunning, onChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [isChoosing, setIsChoosing] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  /** Projects of Modrinth by the pack that came from them. */
+  const [projects, setProjects] = useState<ReadonlyMap<string, string>>(new Map());
+  const known = new Set(packs.flatMap(pack => projects.get(pack.id) ?? []));
 
-  const addFiles = async (files: Iterable<File>) => {
+  useEffect(() => {
+    if (!isChoosing) return;
+    const leave = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !menuRef.current?.contains(event.target as Node)) setIsChoosing(false);
+    };
+    window.addEventListener('pointerdown', leave);
+    window.addEventListener('keydown', leave);
+    return () => {
+      window.removeEventListener('pointerdown', leave);
+      window.removeEventListener('keydown', leave);
+    };
+  }, [isChoosing]);
+
+  const read = async (files: Iterable<File>) => {
     const results = await Promise.allSettled([...files].map(readDatapack));
-    setErrors(results.flatMap(r => (r.status === 'rejected' ? [String(r.reason?.message ?? r.reason)] : [])));
     const added = results.flatMap(r => (r.status === 'fulfilled' ? [r.value] : []));
     if (added.length > 0) onChange(current => [...current, ...added]);
+    return results.map(r => (r.status === 'fulfilled' ? { pack: r.value.id } : { error: String(r.reason?.message ?? r.reason) }));
+  };
+  const addFiles = async (files: Iterable<File>) => {
+    setIsChoosing(false);
+    setErrors((await read(files)).flatMap(({ error }) => error ?? []));
+  };
+  const addProjects = async (files: ProjectFile[]) => {
+    const results = await read(files.map(({ file }) => file));
+    setProjects(current => new Map([...current, ...results.flatMap(({ pack }, i) => (pack ? [[pack, files[i].project] as const] : []))]));
+    return new Map(results.flatMap(({ error }, i) => (error ? [[files[i].project, error] as const] : [])));
   };
 
   const swap = (index: number) =>
@@ -30,27 +63,44 @@ export function DatapackPanel({ packs, isRunning, onChange }: Props) {
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => inputRef.current?.click()}
-        onDragOver={event => {
-          event.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={event => {
-          event.preventDefault();
-          setDragging(false);
-          void addFiles(event.dataTransfer.files);
-        }}
-        className={`w-full rounded border border-dashed px-3 py-4 text-sm transition-colors ${
-          dragging
-            ? 'border-emerald-400 bg-emerald-400/10 text-emerald-200'
-            : 'border-slate-600 text-slate-400 hover:border-slate-400 hover:text-slate-200'
-        }`}
-      >
-        Drop datapacks, resource packs or mods (.zip, .jar) here, or click to choose
-      </button>
+      <div ref={menuRef} className="relative">
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={isChoosing}
+          onClick={() => setIsChoosing(open => !open)}
+          onDragOver={event => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={event => {
+            event.preventDefault();
+            setDragging(false);
+            void addFiles(event.dataTransfer.files);
+          }}
+          className={`w-full rounded border border-dashed px-3 py-4 text-sm transition-colors ${
+            dragging
+              ? 'border-emerald-400 bg-emerald-400/10 text-emerald-200'
+              : 'border-slate-600 text-slate-400 hover:border-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Drop datapacks, resource packs or mods (.zip, .jar) here, or click to add
+        </button>
+        {isChoosing && (
+          <div role="menu" className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded border border-slate-600 bg-slate-800 shadow-lg">
+            <MenuItem title="Upload your own files" text="Datapacks, resource packs and mods from this device" onClick={() => inputRef.current?.click()} />
+            <MenuItem
+              title="Search Modrinth"
+              text="Find datapacks and mods, and add them directly"
+              onClick={() => {
+                setIsChoosing(false);
+                setIsSearching(true);
+              }}
+            />
+          </div>
+        )}
+      </div>
       <input
         ref={inputRef}
         type="file"
@@ -63,6 +113,8 @@ export function DatapackPanel({ packs, isRunning, onChange }: Props) {
           void addFiles(files);
         }}
       />
+
+      {isSearching && <ModrinthDialog version={version} known={known} onAdd={addProjects} onClose={() => setIsSearching(false)} />}
 
       {errors.map(error => (
         <p key={error} role="alert" className="mt-2 text-xs text-rose-300">{error}</p>
@@ -96,6 +148,15 @@ export function DatapackPanel({ packs, isRunning, onChange }: Props) {
         </>
       )}
     </div>
+  );
+}
+
+function MenuItem({ title, text, onClick }: { title: string; text: string; onClick: () => void }) {
+  return (
+    <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left hover:bg-slate-700 focus-visible:bg-slate-700" onClick={onClick}>
+      <span className="block text-sm text-slate-100">{title}</span>
+      <span className="block text-xs text-slate-400">{text}</span>
+    </button>
   );
 }
 

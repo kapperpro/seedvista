@@ -3,6 +3,7 @@ import { IS_PHONE, IS_WEBSITE } from '../target.ts';
 import { About } from './About.tsx';
 import icon from '../icon.png';
 import type { EngineState } from '../useEngine.ts';
+import type { SavedWorldState } from '../useSavedWorld.ts';
 import type { Datapack, PackFile } from '../worldgen/datapack.ts';
 import { themeFor } from '../worldgen/palette.ts';
 import { parseSeed, randomSeed } from '../worldgen/seed.ts';
@@ -12,6 +13,7 @@ import { CachePanel } from './CachePanel.tsx';
 import { DatapackPanel } from './DatapackPanel.tsx';
 import { ModPanel } from './ModPanel.tsx';
 import { StructurePanel } from './StructurePanel.tsx';
+import { WorldPanel } from './WorldPanel.tsx';
 import type { StructureInfo } from '../structures/types.ts';
 import type { ViewMode } from './TerrainView.tsx';
 
@@ -51,6 +53,8 @@ interface Props {
   isRunningMods: boolean;
   onRunMods: (isOn: boolean) => void;
   engine: EngineState;
+  saved: SavedWorldState;
+  onOpenWorld: (path: string) => void;
   onWorldType: (worldType: string) => void;
   versionChoice: VersionChoice;
   /** The version "Automatic" stands for. */
@@ -89,15 +93,22 @@ export function Sidebar(props: Props) {
   const [seedText, setSeedText] = useState(settings.seedText);
   const [x, setX] = useState(String(settings.x));
   const [z, setZ] = useState(String(settings.z));
+  useEffect(() => {
+    setX(String(settings.x));
+    setZ(String(settings.z));
+  }, [settings.x, settings.z, settings.jumps]);
+  const isSaved = props.saved.world !== null;
+  /** Whether the terrain is what Minecraft made, rather than generated here. */
+  const isReadyMade = isRunningMods || isSaved;
   const changeRadius = useCallback((radius: number) => onChange({ radius }), [onChange]);
   const changeSpeed = useCallback((index: number) => onChange({ speed: SPEEDS[index] }), [onChange]);
   const changeLayer = useCallback((layer: number) => onChange({ layer }), [onChange]);
   const differences = [
     ...(config?.warnings ?? []),
-    ...(isRunningMods ? [] : packs.filter(pack => pack.needsCode).map(pack => `${pack.name} changes the world with program code, which is missing here.`)),
+    ...(isReadyMade ? [] : packs.filter(pack => pack.needsCode).map(pack => `${pack.name} changes the world with program code, which is missing here.`)),
   ];
 
-  const noted = packs.filter(pack => pack.warnings.length > 0 || (!isRunningMods && pack.codeWarnings.length > 0));
+  const noted = packs.filter(pack => pack.warnings.length > 0 || (!isReadyMade && pack.codeWarnings.length > 0));
 
   const submitSeed = (event: FormEvent) => {
     event.preventDefault();
@@ -141,7 +152,13 @@ export function Sidebar(props: Props) {
         </div>
       )}
 
-      <Section title="Minecraft version">
+      {!IS_WEBSITE && (
+        <Section title="Saved world">
+          <WorldPanel saved={props.saved} onOpen={props.onOpenWorld} />
+        </Section>
+      )}
+
+      {!isSaved && <Section title="Minecraft version">
         <select
           aria-label="Minecraft version"
           className={fieldClass}
@@ -151,9 +168,9 @@ export function Sidebar(props: Props) {
           <option value="auto">Automatic ({autoVersion})</option>
           {VERSIONS.map(({ id }) => <option key={id} value={id}>{id}</option>)}
         </select>
-      </Section>
+      </Section>}
 
-      <Section title="Seed">
+      {!isSaved && <Section title="Seed">
         <form onSubmit={submitSeed} className="space-y-2">
           <input
             aria-label="Seed"
@@ -183,7 +200,7 @@ export function Sidebar(props: Props) {
             </button>
           </div>
         </form>
-      </Section>
+      </Section>}
 
       <Section title="Dimension">
         <select
@@ -220,9 +237,9 @@ export function Sidebar(props: Props) {
         )}
       </Section>
 
-      <Section title="Structures">
-        <Checkbox label="Show structures" checked={props.showsStructures && !isRunningMods} isDisabled={isRunningMods} onChange={props.onShowStructures} />
-        {isRunningMods
+      {!isSaved && <Section title="Structures">
+        <Checkbox label="Show structures" checked={props.showsStructures && !isReadyMade} isDisabled={isReadyMade} onChange={props.onShowStructures} />
+        {isReadyMade
           ? <p className="mt-2 text-xs text-amber-300">Structures are not shown while Minecraft runs the mods.</p>
           : props.showsStructures && (
             <StructurePanel
@@ -235,7 +252,7 @@ export function Sidebar(props: Props) {
               missingCode={packs.filter(pack => pack.needsCode).map(pack => pack.name)}
             />
           )}
-      </Section>
+      </Section>}
 
       {config && (
         <Section title="Height">
@@ -324,15 +341,15 @@ export function Sidebar(props: Props) {
       </Section>
 
       <Section title="Packs and mods">
-        <DatapackPanel packs={packs} isRunning={isRunningMods} onChange={onPacksChange} />
-        {hasMods && !IS_WEBSITE && <ModPanel isOn={isRunningMods} onToggle={onRunMods} engine={engine} onWorldType={onWorldType} />}
+        <DatapackPanel packs={packs} version={versionChoice === 'auto' ? null : versionChoice} isRunning={isReadyMade} onChange={onPacksChange} />
+        {hasMods && !IS_WEBSITE && !isSaved && <ModPanel isOn={isRunningMods} onToggle={onRunMods} engine={engine} onWorldType={onWorldType} />}
       </Section>
 
       <Section title="Temporary files">
         <CachePanel canDelete={!hasMods} />
       </Section>
 
-      {!isRunningMods && (
+      {!isReadyMade && (
         <Section title="Accuracy">
           <details className="text-xs text-slate-400">
             <summary className="cursor-pointer text-slate-300">What is never quite like in Minecraft</summary>

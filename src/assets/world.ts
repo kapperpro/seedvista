@@ -81,6 +81,8 @@ export async function loadScenery(
   ]);
   const ids = config.engine?.biomes ?? listBiomes(config.biomeSource);
   const biomes = ids.map(id => describeBiome(id, registries, { grass, foliage }, translations));
+  // Saved worlds have their own trees.
+  if (config.engine?.isSaved) biomes.forEach(biome => { biome.forest = { ...biome.forest, kinds: [] }; });
   const blockIds = new Set([
     config.defaultBlock,
     ...(config.engine?.blocks ?? listSurfaceBlocks(config.surfaceRule)),
@@ -92,7 +94,7 @@ export async function loadScenery(
   const { looks, layers, missing } = await loadBlocks([...blockIds], assets);
 
   const warnings: string[] = [];
-  const unknown = ids.filter(id => registries.biome[id] === undefined);
+  const unknown = ids.filter(id => registries.biome[id] === undefined && !(config.engine?.isSaved && id.startsWith('minecraft:')));
   if (unknown.length > 0) warnings.push(`Biomes without data, shown with default colors: ${unknown.join(', ')}`);
   if (missing.length > 0) {
     warnings.push(`No texture found for ${missing.join(', ')}. Add the matching resource pack or mod .jar to see it.`);

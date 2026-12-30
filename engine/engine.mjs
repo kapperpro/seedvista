@@ -15,6 +15,7 @@ import * as cache from './cache.mjs';
 import { usage } from './usage.mjs';
 import { DATA } from './data.mjs';
 import { pickDependencies, readMod, satisfies } from './mods.mjs';
+import { closeWorld, findWorlds, openWorld, worldTile } from './worlds.mjs';
 
 const HOME = path.dirname(fileURLToPath(import.meta.url));
 const SERVERS = path.join(DATA, 'servers');
@@ -219,6 +220,10 @@ function readBody(request, limit) {
   });
 }
 
+/** Asks for a folder with a dialog of the system. Null where there is none. */
+let askForFolder = null;
+export const setFolderDialog = ask => { askForFolder = ask; };
+
 let pages = 0;
 let farewell;
 
@@ -286,6 +291,22 @@ export async function handle(request, response, next) {
         if (state.phase === 'ready') releasedAt = Date.now();
         else stop();
         return send(200, {});
+      case 'GET worlds':
+        return send(200, { worlds: findWorlds(), canBrowse: askForFolder !== null });
+      case 'POST world/browse':
+        return send(200, { path: (await askForFolder?.()) ?? null });
+      case 'POST world/open':
+        return send(200, await openWorld(JSON.parse(String(await readBody(request, 2 ** 16))).path));
+      case 'POST world/close':
+        closeWorld();
+        return send(200, {});
+      case 'GET world/tile': {
+        const [level, x, z] = ['level', 'x', 'z'].map(name => Number(url.searchParams.get(name)));
+        if (![level, x, z].every(Number.isInteger) || level < 0 || level > 20) return send(400, { error: 'Bad request' });
+        const tile = await worldTile(url.searchParams.get('dimension'), level, x, z);
+        response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' });
+        return response.end(tile);
+      }
       case 'GET usage':
         return send(200, usage());
       case 'GET cache':
