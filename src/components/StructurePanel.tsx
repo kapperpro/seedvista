@@ -76,8 +76,9 @@ export function StructurePanel({ mode, info, error, onRetry, hidden, onHide, mis
           </ul>
           <p className="text-xs text-slate-400">
             {mode === '2d'
-              ? 'Point at an icon for its name and place.'
+              ? 'Point at an icon for its name and place. What is below the ground shows when you cut the world near it.'
               : 'Icons float above the place, also for structures below the ground, and only near the camera. The 2D map shows more.'}
+            {' Buildings are a simplified concept, not an exact copy of the game.'}
             {!isAnyShown && ' All are switched off.'}
           </p>
         </>

@@ -1,13 +1,13 @@
 import type { Json, JsonObject } from '../worldgen/types.ts';
 import { withoutNamespace } from '../worldgen/types.ts';
 import { createGenerator } from '../worldgen/generator.ts';
-import { StructureFinder } from '../worldgen/structures.ts';
+import { StructureFinder, type StructureStart } from '../worldgen/structures.ts';
 import { VOID } from '../worldgen/SurfaceFinder.ts';
 import { assemble, isAssembled, prepare, type Ground } from './assemble.ts';
 import { drawBuilding, type Paints } from './build.ts';
 import { Grid } from './Grid.ts';
 import { Library } from './Library.ts';
-import { hasModel, makeModel } from './models.ts';
+import { buildStandIn, hasModel, makeModel } from './models.ts';
 import { placePiece, supportPiece } from './place.ts';
 import { Shapes } from './shapes.ts';
 import type { BiomeColors, Building, BuildingJob, BuildingRequest, BuildingResponse } from './types.ts';
@@ -37,6 +37,8 @@ interface World {
 const PLAIN: Paints = { grass: [145, 189, 89], foliage: [119, 171, 47], water: [63, 118, 228] };
 /** Pieces of ground kept in memory. */
 const MAX_GROUNDS = 2000;
+/** Rough heights are this far apart, in blocks. */
+const ROUGH_STEP = 4;
 
 let world: World | null = null;
 const waiting = new Map<string, ((bytes: Uint8Array | null) => void)[]>();
@@ -81,42 +83,66 @@ async function readJson(epoch: number, path: string): Promise<Json> {
   }
 }
 
-/** Heights of the ground, a chunk at a time. */
-function groundOf(heightsIn: (chunkX: number, chunkZ: number) => Int16Array, { minY, seaLevel, fluid }: Ground['config']): Ground['heightAt'] {
+/** Heights of the ground, a chunk at a time, of columns that are `step` blocks apart. */
+function groundOf(heightsIn: (chunkX: number, chunkZ: number, step: number) => Int16Array, { minY, seaLevel, fluid }: Ground['config'], step = 1): Ground['heightAt'] {
   const known = new Map<string, Int16Array>();
   return (x, z, withFluid) => {
     const key = `${x >> 4} ${z >> 4}`;
     let heights = known.get(key);
     if (!heights) {
       if (known.size >= MAX_GROUNDS) known.clear();
-      known.set(key, (heights = heightsIn(x >> 4, z >> 4)));
+      known.set(key, (heights = heightsIn(x >> 4, z >> 4, step)));
     }
-    const top = heights[(z & 15) * 16 + (x & 15)];
+    const top = heights[(Math.floor((z & 15) / step) * 16) / step + Math.floor((x & 15) / step)];
     const ground = top === VOID ? minY : top;
     return withFluid && fluid !== 'none' ? Math.max(ground, seaLevel) : ground;
   };
 }
 
-async function build({ structures, colors, finder, ground, visibleHeightAt, library, shapes }: World, { id, chunkX, chunkZ, x, z, layer }: BuildingJob): Promise<Building | null> {
+/** Puts the blocks of a structure into a grid. Returns whether it is known how, and whether parts of it follow the ground. */
+function fill({ finder, ground, library }: World, start: StructureStart, { id, chunkX, chunkZ }: BuildingJob, grid: Grid): { isKnown: boolean; followsGround: boolean } {
+  const { type, json } = start;
+  if (hasModel(type)) {
+    makeModel(start, ground, chunkX, chunkZ).build(grid);
+    return { isKnown: true, followsGround: false };
+  }
+  if (!isAssembled(type)) return { isKnown: false, followsGround: false };
+  // Single heights are faster to find one by one.
+  const { pieces } = assemble(library, { ...ground, heightAt: (x, z, withFluid) => finder.heightAt(x, z, withFluid) }, start, chunkX, chunkZ);
+  for (const piece of pieces) placePiece(piece, library, grid, ground);
+  if (typeof json.terrain_adaptation === 'string' && json.terrain_adaptation.startsWith('beard') && json.project_start_to_heightmap !== undefined) {
+    const soil = id.includes('desert') ? 'sandstone' : 'dirt';
+    for (const piece of pieces) supportPiece(piece, library, grid, ground, soil);
+  }
+  return { isKnown: pieces.some(({ template }) => library.templates.has(template)), followsGround: pieces.some(piece => piece.followsGround) };
+}
+
+async function build(world: World, job: BuildingJob): Promise<Building | null> {
+  const { structures, colors, finder, ground, visibleHeightAt, library, shapes } = world;
+  const { id, chunkX, chunkZ, x, z, layer, isMap } = job;
   const json = structures[id];
-  const type = withoutNamespace(json?.type);
-  if (!isAssembled(type) && !hasModel(type)) return null;
-  await prepare(library, type, json);
+  await prepare(library, withoutNamespace(json?.type), json);
   const start = finder.begin({ id, chunkX, chunkZ });
   if (!start) return null;
-  const { config, seed } = ground;
-  const grid = new Grid();
-  if (isAssembled(type)) {
-    // Single heights are faster to find one by one.
-    const { pieces } = assemble(library, { config, seed, heightAt: (px, pz, withFluid) => finder.heightAt(px, pz, withFluid) }, start, chunkX, chunkZ);
-    for (const piece of pieces) placePiece(piece, library, grid, ground);
-    if (typeof json.terrain_adaptation === 'string' && json.terrain_adaptation.startsWith('beard') && json.project_start_to_heightmap !== undefined) {
-      const soil = id.includes('desert') ? 'sandstone' : 'dirt';
-      for (const piece of pieces) supportPiece(piece, library, grid, ground, soil);
-    }
-  } else makeModel(start, ground, chunkX, chunkZ).build(grid);
-  const paints = colors[finder.biomeAt(x, ground.heightAt(x, z, true), z)] ?? PLAIN;
-  return drawBuilding(grid, shapes, paints, { hasCeiling: config.hasCeiling, heightAt: visibleHeightAt, seaLevel: config.fluid === 'water' ? config.seaLevel : -Infinity, layer, x, z });
+  const { config } = ground;
+  let grid = new Grid();
+  let how = { isKnown: false, followsGround: false };
+  try {
+    how = fill(world, start, job, grid);
+  } catch (error) {
+    console.warn(`${id} cannot be built as it is: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!how.isKnown) {
+    grid = new Grid();
+    buildStandIn(grid, start.at);
+  }
+  const paints = colors[finder.biomeAt(x, ground.roughHeightAt(x, z, true), z)] ?? PLAIN;
+  return drawBuilding(grid, shapes, paints, {
+    hasCeiling: config.hasCeiling,
+    heightAt: how.followsGround || config.hasCeiling ? visibleHeightAt : ground.roughHeightAt,
+    seaLevel: config.fluid === 'water' ? config.seaLevel : -Infinity,
+    layer, isMap, x, z,
+  });
 }
 
 self.onmessage = ({ data }: MessageEvent<BuildingRequest>) => {
@@ -134,11 +160,12 @@ self.onmessage = ({ data }: MessageEvent<BuildingRequest>) => {
       const seed = BigInt(data.seed);
       const generator = createGenerator(config, seed);
       const finder = new StructureFinder(config, generator, data.data, seed);
-      const heightAt = groundOf((x, z) => finder.heightsIn(x, z), config);
+      const heightAt = groundOf((x, z, step) => finder.heightsIn(x, z, step), config);
+      const roughHeightAt = groundOf((x, z, step) => finder.heightsIn(x, z, step), config, ROUGH_STEP);
       world = {
         epoch, colors, finder, sent: 0,
         structures: data.data.structures,
-        ground: { config, seed, heightAt },
+        ground: { config, seed, heightAt, roughHeightAt },
         visibleHeightAt: config.hasCeiling ? groundOf((x, z) => generator.surface.sample(x * 16, z * 16, 1, 16), config) : heightAt,
         library: new Library(path => read(epoch, path)),
         shapes: new Shapes({ json: path => readJson(epoch, path), image: path => readImage(epoch, path) }, MAX_LAYERS),
@@ -157,7 +184,7 @@ self.onmessage = ({ data }: MessageEvent<BuildingRequest>) => {
       const layers = current.shapes.layers.slice(current.sent);
       current.sent += layers.length;
       send({ type: 'built', epoch, key, building, layers }, building
-        ? [building.quads.places.buffer, building.quads.sizes.buffer, building.quads.colors.buffer, ...(building.plan ? [building.plan.pixels.buffer] : [])]
+        ? [...(building.quads ? [building.quads.places.buffer, building.quads.sizes.buffer, building.quads.colors.buffer] : []), ...(building.plan ? [building.plan.pixels.buffer] : [])]
         : []);
     } catch (error) {
       send({ type: 'error', epoch, key, message: error instanceof Error ? error.message : String(error) });

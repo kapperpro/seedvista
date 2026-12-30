@@ -2,9 +2,11 @@
 
 **See the terrain of any Minecraft seed in 3D and 2D, without starting the game.**
 
-![SeedVista showing a desert with rivers in 3D, with icons for structures](docs/seedvista.webp)
+![SeedVista showing a village by a lake in 3D, with settings on the left and icons for structures](docs/seedvista.webp)
 
 SeedVista works with Minecraft Java Edition **1.21.1**, **26.2**, **26.3** and **26.4.1**. It is a Windows app, and the same code also builds a [web version](#web-version) that runs in the browser.
+
+> SeedVista gives you an idea of a world, not an exact copy. Terrain and biomes follow the game closely. Structures and features such as trees are a simplified concept of what you will find there, which keeps SeedVista fast and makes new Minecraft versions easier to support.
 
 > Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
 
@@ -12,7 +14,7 @@ SeedVista works with Minecraft Java Edition **1.21.1**, **26.2**, **26.3** and *
 
 - **3D view:** fly through the world like a spectator, with trees, caves and real block textures
 - **2D map:** zoom out until you see whole continents; the app starts with it
-- **Structures:** villages, strongholds, mansions and more are built where Minecraft puts them, in 3D and on the map, each with an icon above it, a filter and [your own pictures](#your-own-structure-icons) if you like
+- **Structures:** simplified villages, strongholds, mansions and more stand where Minecraft puts them, in 3D and on the map, each with an icon above it, a filter and [your own pictures](#your-own-structure-icons) if you like
 - **All dimensions:** Overworld, Nether, End and those added by datapacks
 - **Datapacks and Fabric mods:** drop in a `.zip` or `.jar` file and the world changes with it
 - **Layers:** cut the world open at any height to look inside
@@ -56,14 +58,22 @@ The first time, the app asks you to accept the [Minecraft EULA](https://aka.ms/M
 | `F3` | Show or hide the FPS display | Show or hide the FPS display |
 | `F11` | Full screen | Full screen |
 
+While you fly in the web version, shortcuts such as `Ctrl`+`S` or `Ctrl`+`D` do nothing. Browsers do not let a page block `Ctrl`+`W`, so it asks before it closes right after you were flying. In full screen, Chrome and Edge block that one as well.
+
 ## What differs from the game
 
-- Very few structures can be wrong or missing, and some villages differ in a few houses.
+Structures and features are a concept of the game, not a 1:1 copy:
+
+- Very few structures can be wrong or missing, and some villages differ in a few houses. Foundations and the depth of wrecks and ruins are estimated.
+- Where SeedVista does not know what a structure looks like, as with some mods, a small house stands in for it.
 - Temples, swamp huts, monuments, fortresses, strongholds, mineshafts and buried treasure have the right place and size but simplified blocks. Mansions are simplified in size as well.
-- The ground is not dug out around structures, so most of those below it only show on the map, or in 3D when you cut the world at a height.
+- The ground is not dug out around structures, so you see those below it when you cut the world: in 3D at any height that reaches them, on the map within 5 blocks of the structure. Their icons always show.
+- Trees and details of basalt deltas are in other places.
+
+The terrain differs as well:
+
 - Water and lava below ground (aquifers) are missing, which also changes some shores and sea floors.
 - Ore veins are not shown.
-- Trees and details of basalt deltas are in other places.
 - Far terrain is rougher than near terrain.
 - Forge and NeoForge mods with their own terrain code do not run.
 

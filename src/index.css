@@ -7,7 +7,15 @@
 
   body {
     overflow: hidden;
+    /* Dragging, or Shift while flying, would mark text. */
+    user-select: none;
     background: var(--color-slate-900);
+  }
+
+  input,
+  textarea,
+  [role='alert'] {
+    user-select: text;
   }
 
   button:not(:disabled),

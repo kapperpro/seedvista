@@ -145,7 +145,7 @@ export class MapView implements TerrainViewer {
   buildingArea(): BuildingArea | null {
     if (this.scale < BUILDING_SCALE) return null;
     const reach = (size: number) => size / 2 / this.scale + BUILDING_REACH;
-    return { x: this.x, z: this.z, reachX: reach(this.width), reachZ: reach(this.height), limit: MAX_BUILDINGS, layer: this.layer };
+    return { x: this.x, z: this.z, reachX: reach(this.width), reachZ: reach(this.height), limit: MAX_BUILDINGS, layer: this.layer, isMap: true };
   }
 
   setBuildings(buildings: Map<Marker, Building>) {
@@ -320,7 +320,7 @@ export class MapView implements TerrainViewer {
 
   /** Icons are somewhat above the place they stand for, once that can be seen, in pixels. */
   private lift(marker: Marker): number {
-    return this.buildings.has(marker) ? Math.min(ICON_SIZE, 4 * this.scale) + ICON_SIZE / 2 : 0;
+    return this.buildings.get(marker)?.plan ? Math.min(ICON_SIZE, 4 * this.scale) + ICON_SIZE / 2 : 0;
   }
 
   /** The icon drawn at a place on screen. */
