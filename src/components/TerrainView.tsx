@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TextureLayer } from '../assets/blocks.ts';
 import { MapView } from '../views/MapView.ts';
 import { View3D } from '../views/View3D.ts';
-import { guardKeys, type HoverPoint, type Point, type TerrainViewer, type ViewOptions } from '../views/types.ts';
+import { guardKeys, takeFocus, toggleFullScreen, type HoverPoint, type Point, type TerrainViewer, type ViewOptions } from '../views/types.ts';
 import { IS_PHONE, IS_WEBSITE } from '../target.ts';
 import type { BuildingInput } from '../buildings/BuildingStore.ts';
 import { StructureStore, type StructureInput } from '../structures/StructureStore.ts';
@@ -159,6 +159,20 @@ export function TerrainView(props: Props) {
           </button>
         ))}
       </div>}
+      {IS_WEBSITE && mode === '3d' && (
+        <button
+          type="button"
+          title="Ctrl+W then no longer closes the tab, in Chrome and Edge"
+          onClick={() => {
+            toggleFullScreen();
+            // Otherwise, space would press the button again.
+            takeFocus();
+          }}
+          className="absolute top-18 right-3 rounded bg-slate-950/80 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800"
+        >
+          Full screen (F11)
+        </button>
+      )}
 
       <div className="pointer-events-none absolute bottom-3 left-3 flex flex-col items-start gap-1.5 font-mono text-xs tabular-nums text-slate-200">
         {pending > 0 && (
